@@ -1,5 +1,23 @@
 # U5 — Render core (B4): design before the ~4.9k lines
 
+> **Status 2026-11-29 (the survey against master):** U5a LANDED, quieter
+> than this doc's own phasing table admits. The spine exists
+> (`RenderSpine.kt`: the `RenderEvent` ADT, the total `classify`, the
+> `mapKap` head, the named backpressure stages), the reducer is PURE and
+> it is the production fold (`LiveHub.fold` in `LivePublisher.kt` is the
+> accumulator's only writer and folds `RenderSpine.reduce`; the pin /
+> child-routing / hold / sealed-memory gates are deliberate HUB state,
+> documented as card identity, not fold state). U5b's boxes/pager
+> (`BoxBorn`/`Page`, `BoxFoldTest`) and U5c's lanes (`ChildStream`,
+> `ScopeLane`/`SwitchTask`) are in master too; the ⏸️ park (`bg:`) was
+> removed by owner order as recorded below. What remains, honestly:
+> **the end-to-end `spine()` composition is DORMANT — no daemon path
+> consumes it** (the hub folds frames handed to it one at a time, so the
+> conflate/exact/dropOldest honesty lanes never run in production);
+> wire it into the live path behind the golden vectors, or consciously
+> delete it as one-path law. **U5d (Grafana + chaos drills) is open.**
+> The phasing table below is the original plan, kept as the record.
+
 > Status: design (2026-11-03). The plan calls U5 the roadmap's biggest
 > risk (`docs/plan-compass.md` — «render core (~4.9k LOC: boxes, blinking
 > parpadeante, agent live) sobre KapStream»). This document exists so the
