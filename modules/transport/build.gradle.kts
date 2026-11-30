@@ -14,6 +14,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.slf4j)
     implementation(libs.kap.core)
     implementation(libs.kap.resilience)
+    implementation(libs.kap.fs)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.cio)
     implementation(libs.kotlin.logging)

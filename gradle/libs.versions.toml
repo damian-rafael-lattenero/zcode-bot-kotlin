@@ -24,6 +24,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 kap-core = { module = "io.github.damian-rafael-lattenero:kap-core", version.ref = "kap" }
 kap-resilience = { module = "io.github.damian-rafael-lattenero:kap-resilience", version.ref = "kap" }
 kap-stream = { module = "io.github.damian-rafael-lattenero:kap-stream", version.ref = "kap" }
+kap-fs = { module = "io.github.damian-rafael-lattenero:kap-fs", version.ref = "kap" }
 kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
 logback-classic = { module = "ch.qos.logback:logback-classic", version.ref = "logback" }
 logstash-logback-encoder = { module = "net.logstash.logback:logstash-logback-encoder", version.ref = "logstash-encoder" }

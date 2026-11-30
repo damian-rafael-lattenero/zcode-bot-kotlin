@@ -1,17 +1,17 @@
 package dev.lattenero.bot.transport
 
+import kap.fs.AtomicFile
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.io.IOException
 
 /**
  * tg-offset (updates.py): the getUpdates cursor. The write is atomic
  * (tmp + fsync + rename) because a crash mid-write used to leave the
  * offset truncated → ValueError → offset 0 → massive re-processing.
- * The tmp carries the pid: the poller is not the only writer, and with
- * a fixed name the loser did os.replace on a tmp the other one had
- * already moved (20/10 18:10: ENOENT).
+ * The atomic write is kap-fs's [AtomicFile] (pid-suffixed tmp, fsync,
+ * ATOMIC_MOVE — the very shape this file lived through: with a fixed
+ * tmp name the loser did os.replace on a tmp the other one had already
+ * moved, 20/10 18:10: ENOENT).
  */
 object TgOffset {
 
@@ -30,15 +30,17 @@ object TgOffset {
 
     /**
      * [CursorReading] of [path]: LIVE only when the file exists AND parses
-     * as a decimal update_id; ABSENT is a first run; anything else is
-     * CORRUPT (the truncated-write story).
+     * as a decimal update_id; ABSENT is a first run; an unreadable file or
+     * a broken number is CORRUPT (the truncated-write story).
      */
     fun read(path: File): CursorReading = when {
         !path.exists() -> CursorReading(0L, CursorState.ABSENT)
 
         else -> try {
             CursorReading(path.readText().trim().toLong(), CursorState.LIVE)
-        } catch (_: Exception) {
+        } catch (_: NumberFormatException) {
+            CursorReading(0L, CursorState.CORRUPT)
+        } catch (_: IOException) {
             CursorReading(0L, CursorState.CORRUPT)
         }
     }
@@ -46,15 +48,8 @@ object TgOffset {
     /** current_offset(): the stored update_id, or 0. */
     fun current(path: File): Long = read(path).value
 
-    /** save_offset(value): pid-suffixed tmp, fsync, atomic replace. */
+    /** save_offset(value): the kap-fs atomic whole-file write. */
     fun save(path: File, value: Long) {
-        path.parentFile?.mkdirs()
-        val tmp = File("${path.path}.tmp.${ProcessHandle.current().pid()}")
-        FileOutputStream(tmp).use { fos ->
-            fos.write(value.toString().toByteArray(Charsets.UTF_8))
-            fos.flush()
-            fos.fd.sync()
-        }
-        Files.move(tmp.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        AtomicFile.writeText(path, value.toString())
     }
 }
