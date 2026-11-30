@@ -2,6 +2,7 @@ package dev.lattenero.bot.daemon
 
 import dev.lattenero.bot.channel.BotCommands
 import dev.lattenero.bot.channel.PaletteOrder
+import dev.lattenero.bot.channel.SpineShadow
 import dev.lattenero.bot.daemon.bus.EventBusKnob
 import dev.lattenero.bot.daemon.metrics.Lane
 import dev.lattenero.bot.daemon.metrics.MetricsKnob
@@ -131,6 +132,16 @@ fun main(args: Array<String>) {
     if (notifKnob.warning != null) logger.warn { "notifications knob $knobFile: ${notifKnob.warning}" }
     logger.info { "notifications knob: on=${notifKnob.on} (file=$knobFile)" }
 
+    // B4's shadow-spine knob: read ONCE at boot, SHIPPED OFF. OFF is the
+    // strict zero — the hub gets no tap and the daemon is byte-for-byte
+    // the pre-B4 one. ON runs the staged spine over the hub's ACCEPTED
+    // frames (the gate output — divergence isolates the fold path, never
+    // the gates) and verdicts it against the live fold, per event, LOG
+    // ONLY: the send path untouched (docs/u5-render-design.md 29/11).
+    val spineShadowKnob = SpineShadowKnob.load(knobFile)
+    if (spineShadowKnob.warning != null) logger.warn { "spine_shadow knob $knobFile: ${spineShadowKnob.warning}" }
+    logger.info { "spine_shadow knob: on=${spineShadowKnob.on} (file=$knobFile)" }
+
     val stateDir = File(cfg.homeDir, "state")
     val shadowLog = ShadowLog(File(cfg.homeDir, "shadow"))
     val pythonState = File(File(cfg.baseDir, "hooks"), "state")
@@ -159,6 +170,7 @@ fun main(args: Array<String>) {
         eventBusOn = busKnob.on,
         metrics = metrics,
         notificationsOn = notifKnob.on,
+        spineShadowOn = spineShadowKnob.on,
         otel = otelStack.tracker,
     )
 
@@ -228,6 +240,18 @@ fun main(args: Array<String>) {
         val livePingHandle = stack.liveView
             ?.pingProcess(onHeartbeat = { touch(File(stateDir, HB_LIVE_VIEW)) })
             ?.startIn(this)
+        // B4's shadow spine (knob ON only): the collector rides the same
+        // scope as the firehoseProbe — a long-lived flow collector, never a
+        // lifecycle Process (its death is the daemon's, launchd's restart
+        // covers it). LOG ONLY: a divergence is one WARN, never a broken turn.
+        stack.spineShadow?.let { accepted ->
+            launch {
+                SpineShadow(accepted).run(
+                    logInfo = { line -> logger.info { line } },
+                    logWarn = { line -> logger.warn { line } },
+                )
+            }
+        }
         val pollerHandle = stack.poller
             ?.asProcess(
                 config = { dev.lattenero.bot.transport.TgConfig.load(File(cfg.baseDir, "telegram-remote.json")) },

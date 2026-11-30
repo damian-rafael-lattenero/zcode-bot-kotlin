@@ -2,7 +2,9 @@
 
 package dev.lattenero.bot.daemon
 
+import dev.lattenero.bot.channel.AcceptedFrame
 import dev.lattenero.bot.channel.Ack
+import dev.lattenero.bot.channel.SHADOW_BUFFER
 import dev.lattenero.bot.channel.BotCommands
 import dev.lattenero.bot.channel.BotReply
 import dev.lattenero.bot.channel.BrainCommands
@@ -90,7 +92,10 @@ import dev.lattenero.bot.transport.TgApi
 import dev.lattenero.bot.transport.TgConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -176,6 +181,12 @@ internal class ChannelStack(
     val runStreamEffect: suspend (StreamEffect) -> Unit,
     /** 🔋 the quota watcher (audit item 5) — null with the `quota_watch` knob off. */
     val quotaWatch: QuotaWatch? = null,
+    /**
+     * B4: the hub's accepted-frame receipts — null with the `spine_shadow`
+     * knob off (zero shadow work). Main collects it through [SpineShadow]'s
+     * verdict machine (log only, the send path untouched).
+     */
+    val spineShadow: Flow<AcceptedFrame>? = null,
     /**
      * THE BOOT RE-ATTACH (24/11, the mirror-blind wedge's missing half): a
      * daemon restart mid-turn seals the pre-restart card and a RUNNING turn
@@ -360,12 +371,34 @@ internal fun wireChannel(
     metrics: Metrics = NoopMetrics,
     /** 🔔 the owner's key-moment notifications — read once at boot in Main; OFF builds nothing. */
     notificationsOn: Boolean = false,
+    /**
+     * B4: the `spine_shadow` knob, read once at boot — OFF (the shipped
+     * state) builds no tap and no collector; the hub is the pre-B4 one,
+     * byte for byte. ON hands the hub a receipt tap and exposes the flow
+     * Main collects through [SpineShadow].
+     */
+    spineShadowOn: Boolean = false,
     /** E3: the span tracker — null with the `otel` knob off (zero cost, byte-identical daemon). */
     otel: TurnSpanTracker? = null,
     /** M1: the palette's own store — the command tap's counter and the registered order. */
     palette: PaletteStore = PaletteStore(File(cfg.homeDir, "command-usage.json")),
 ): ChannelStack {
-    val hub = LiveHub()
+    // B4's shadow tap: the knob ON hands the hub a sink that publishes the
+    // accepted frames (the gate output, the fold's own post-state riding)
+    // into the flow the collector folds — the OFF default leaves the hub
+    // byte-identical (the tap is a null check). The buffer drops the
+    // OLDEST receipt under overflow: the shadow may lag, it may never gate
+    // the send path.
+    val shadowFlow = if (spineShadowOn) {
+        MutableSharedFlow<AcceptedFrame>(
+            replay = 0,
+            extraBufferCapacity = SHADOW_BUFFER,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+    } else {
+        null
+    }
+    val hub = LiveHub(shadowTap = shadowFlow?.let { flow -> { frame: AcceptedFrame -> flow.tryEmit(frame) } })
     val tokenFile = File(cfg.baseDir, ChannelSpec.TOKEN_FILENAME)
     val socketFile = File(cfg.baseDir, ChannelSpec.SOCKET_FILENAME)
     val remote = File(cfg.baseDir, "telegram-remote.json")
@@ -1235,6 +1268,7 @@ internal fun wireChannel(
         runStreamEffect,
         quotaWatch = wired?.quotaWatch,
         bootReattach = bootReattach,
+        spineShadow = shadowFlow,
     )
 }
 
