@@ -24,6 +24,8 @@ dependencies {
     implementation(libs.kap.resilience)
     // kap-stream since the dogfooding: KapProcess (the effect mailbox)
     implementation(libs.kap.stream)
+    // kap-fs: the heartbeat files (hb-*) are kap's Heartbeat now
+    implementation(libs.kap.fs)
     implementation(libs.kotlin.logging)
     implementation(libs.ktor.client.core)
     implementation(libs.ktor.client.cio)

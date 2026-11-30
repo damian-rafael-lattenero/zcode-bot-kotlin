@@ -27,6 +27,7 @@ import kap.ProcessExhaustedException
 import kap.ProcessStoppedException
 import kap.RestartPolicy
 import kap.Schedule
+import kap.fs.Heartbeat
 import kap.process
 import kap.repeat
 import kotlinx.coroutines.CancellationException
@@ -443,16 +444,11 @@ private suspend fun transportSelftest(baseDir: File, logger: io.github.oshai.kot
 
 /**
  * The mtime IS the clock — the hb-* file family, one beat regardless of
- * cycle progress. The beat never kills anything.
+ * cycle progress. The beat never kills anything: kap-fs's [Heartbeat]
+ * carries the silent-by-design law (a missed beat is the healer's signal).
  */
-@Suppress("SwallowedException")
 private fun touch(file: File) {
-    try {
-        file.parentFile?.mkdirs()
-        file.writeText(".")
-    } catch (_: IOException) {
-        // silent-by-design: a missed beat is the healer's signal, not ours
-    }
+    Heartbeat(file).beat()
 }
 
 // A BOOT STEP's crash is one log line, never a boot's death (the firehoseProbe pattern).

@@ -6,6 +6,7 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import kap.Kap
 import kap.Schedule
 import kap.evalGraph
+import kap.fs.AtomicFile
 import kap.retry
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,11 +18,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -181,16 +179,9 @@ class Outbox(
         null // missing file or broken JSON → the caller's default
     }
 
-    /** _write_nolock: tmp carries the pid, fsync, atomic replace. */
+    /** _write_nolock: the kap-fs atomic whole-file write (tmp+fsync+rename inside). */
     private fun write(data: JsonElement) {
-        path.parentFile?.mkdirs()
-        val tmp = File("${path.path}.tmp.${ProcessHandle.current().pid()}")
-        FileOutputStream(tmp).use { fos ->
-            fos.write(PyText.jsonDumps(data).toByteArray(Charsets.UTF_8))
-            fos.flush()
-            fos.fd.sync()
-        }
-        Files.move(tmp.toPath(), path.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        AtomicFile.write(path, PyText.jsonDumps(data).toByteArray(Charsets.UTF_8))
     }
 
     private fun JsonElement.asBox(): List<OutboxItem> =

@@ -41,9 +41,18 @@ class TgApi(
     engineFactory: HttpClientEngineFactory<*> = CIO,
 ) : AutoCloseable {
 
+    /** The connect bound — request timeouts never cover the connect phase. */
+    private val connectTimeout: Duration = 10.seconds
+
     private val client = HttpClient(engineFactory) {
         expectSuccess = false
-        install(HttpTimeout) { requestTimeoutMillis = timeout.inWholeMilliseconds }
+        install(HttpTimeout) {
+            requestTimeoutMillis = timeout.inWholeMilliseconds
+            socketTimeoutMillis = timeout.inWholeMilliseconds
+            // 17/11's measured lesson: the request bound does NOT cover the
+            // connect phase — a dead route hung the poller past the watchdog
+            connectTimeoutMillis = connectTimeout.inWholeMilliseconds
+        }
     }
 
     @Suppress("TooGenericExceptionCaught", "ThrowsCount") // every failure must pass the redactor — none flies raw
