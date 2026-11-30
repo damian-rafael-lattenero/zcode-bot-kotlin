@@ -34,7 +34,18 @@ private val logger = KotlinLogging.logger {}
 // the hub is the fold's edge: one method per honest verb (apply/pin/
 // attach/retitle/resync…) that only ever EMITS the event — none extractable
 @Suppress("TooManyFunctions")
-class LiveHub {
+class LiveHub(
+    /**
+     * B4's shadow tap (docs/u5-render-design.md 29/11): the hub's ACCEPTED
+     * frames — the gate output, so divergence isolates the fold path, never
+     * the gates — leave here with the stamp the fold used and the fold's
+     * own post-state ([AcceptedFrame]). The tap NEVER suspends (tryEmit
+     * into the daemon's DROP_OLDEST buffer): the send path owns this
+     * mutex, the shadow may never gate it. Null (the default) = the
+     * pre-B4 hub — the emission is one null check.
+     */
+    private val shadowTap: ((AcceptedFrame) -> Unit)? = null,
+) {
     private val mutex = Mutex()
 
     /**
@@ -157,7 +168,13 @@ class LiveHub {
                 StreamEvents.toolId(ev) == scope
             if (!passes) return@withLock states.value
         }
-        fold(classifyFrame(frame, nowMs), differ)
+        // THE SHADOW'S RECEIPT (B4): the accepted frame leaves with the
+        // stamp the fold used and the fold's own post-state — one tap,
+        // never suspending (the send path owns this mutex; the shadow may
+        // never gate it). Null with the knob off: one null check, zero work.
+        val after = fold(classifyFrame(frame, nowMs), differ)
+        shadowTap?.invoke(AcceptedFrame(frame, nowMs, after))
+        after
     }
 
     /** The sa: attach's full form: the card IS the subagent's own turn stream. */

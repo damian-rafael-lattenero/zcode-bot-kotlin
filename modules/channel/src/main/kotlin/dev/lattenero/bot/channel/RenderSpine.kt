@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions") // one branch per wire type + the stamped head — the union IS the shape
+
 package dev.lattenero.bot.channel
 
 import dev.lattenero.bot.contracts.PyText
@@ -6,6 +8,7 @@ import kap.Kap
 import kap.KapStream
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.scan
@@ -522,11 +525,24 @@ private fun closeToolCall(event: JsonObject): ToolCall = ToolCall(
  * `frames` must be multicast-safe (a SharedFlow — the channel client's
  * stream is one): the spine's stages below each collect it.
  */
-fun mapKap(frames: Flow<ServerFrame>, nowMs: () -> Long): KapStream<RenderEvent> {
+fun mapKap(frames: Flow<ServerFrame>, nowMs: () -> Long): KapStream<RenderEvent> =
+    mapKapOf(frames.map { StampedFrame(it, nowMs()) })
+
+/**
+ * One frame with the stamp its fold used — B4's shadow replays the HUB's
+ * own clocks (the receipt's), never a second clock's guess. The stamped
+ * head is the spine's one body: [mapKap] and [spine] are the clock-thunk
+ * wrappers over it, so the dormant composition and the shadow fold the
+ * same stages, byte for byte.
+ */
+data class StampedFrame(val frame: ServerFrame, val nowMs: Long)
+
+/** The stamped head: [mapKap] without the clock thunk. */
+fun mapKapOf(frames: Flow<StampedFrame>): KapStream<RenderEvent> {
     val classified = KapStream.from(frames)
         // EXACT at this stage by definition: classify is pure and total —
         // a frame's event exists before the stage is even named.
-        .mapKap { f -> Kap { classify(f, nowMs()) } }
+        .mapKap { f -> Kap { classify(f.frame, f.nowMs) } }
     return KapStream.from(classified.asFlow().mapNotNull { it })
 }
 
@@ -566,13 +582,37 @@ internal const val SPINE_SLOTS = 64
  * `frames` must be multicast-safe (a SharedFlow): each lane collects it,
  * and the classifier is pure so a re-run is the same event.
  */
-fun spine(
-    frames: Flow<ServerFrame>,
+/**
+ * THE STAGED SPINE, END TO END (the design's laws 1–3) — the one body
+ * [spine] and B4's shadow both fold. `frames` must be multicast-safe (a
+ * SharedFlow): each lane collects it, and the classifier is pure so a
+ * re-run is the same event. The ticker is the caller's cadence.
+ *
+ * THE STAGES — backpressure named per stage, the honesty law:
+ *
+ * - **THE CoT CHAR STAGE — `conflate()`.** What may drop: an older
+ *   buffered CoT delta when the fold lags behind a thinking burst — only
+ *   the latest matters; the fold's char counter says so (it becomes a
+ *   lower bound). What never: a tool line, a seal, a pill, a tick — they
+ *   ride the exact lane.
+ * - **THE EXACT LANE — [withStageSlack].** Tool-input lines EXACT: a line
+ *   counter that drops is a lie. The lane has slack for bursts and the
+ *   producer suspends when it fills — backpressure flows upstream, and
+ *   the verdicts (the +N/−M, the outputs, the 🔔's facts) lose NOTHING.
+ * - **THE STALENESS TICKER — `dropOldest(1)`.** An old tick is worthless:
+ *   only the freshest survives a backlog, and a tick drops no truth (it
+ *   moves no event clock).
+ *
+ * The two event lanes merge by readiness; within one burst the phase may
+ * reflect a tool line one event late and converges at the next event (the
+ * exact lane's OWN order and completeness are the upstream's, always).
+ */
+fun spineOf(
+    frames: Flow<StampedFrame>,
     ticker: Flow<Long>,
-    nowMs: () -> Long,
     differ: LineDiffer = SimpleLineDiffer,
 ): Flow<RenderState?> {
-    val events = mapKap(frames, nowMs)
+    val events = mapKapOf(frames)
     val thoughts = events
         .filterKap { Kap { it is RenderEvent.Thought } }
         .conflate() // THE CoT CHAR STAGE — the conflating lane
@@ -595,3 +635,11 @@ fun spine(
         }
         .asFlow()
 }
+
+/** The dormant composition's own entry: the clock-thunk wrapper over [spineOf]. */
+fun spine(
+    frames: Flow<ServerFrame>,
+    ticker: Flow<Long>,
+    nowMs: () -> Long,
+    differ: LineDiffer = SimpleLineDiffer,
+): Flow<RenderState?> = spineOf(frames.map { StampedFrame(it, nowMs()) }, ticker, differ)
