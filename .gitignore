@@ -8,3 +8,9 @@ local.properties
 # eval run artifacts (audit wave 6): every run writes JSON/MD here — evidence
 # useful on the machine, noise in git (nothing under evals/ is source).
 evals/
+
+# JS toolchain droppings: a stray pnpm/vitest run materialized phantom
+# workspace dirs here once (apps/, packages/ — deleted, no source inside).
+node_modules/
+package.json
+pnpm-lock.yaml
