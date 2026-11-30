@@ -13,9 +13,21 @@
 > removed by owner order as recorded below. What remains, honestly:
 > **the end-to-end `spine()` composition is DORMANT — no daemon path
 > consumes it** (the hub folds frames handed to it one at a time, so the
-> conflate/exact/dropOldest honesty lanes never run in production);
-> wire it into the live path behind the golden vectors, or consciously
-> delete it as one-path law. **U5d (Grafana + chaos drills) is open.**
+> conflate/exact/dropOldest honesty lanes never run in production).
+> 29/11 amendment — the survey's second pass read the composition's own
+> law tests (`RenderFoldTest`: the 200-event exact-burst, the
+> coordinator's exact-vs-conflate law; `RenderSpineTest`: the head's
+> drop law): this is a carefully built, TESTED stage mid-plan toward
+> "the live view IS the stream", not an abandoned path — the
+> one-path-law deletion is RETRACTED as the default. The sanctioned
+> next step is the fleet's own B1 pattern: a knob-gated **shadow
+> spine** — when `spine_shadow: true`, the daemon runs `spine()` over
+> the frames the hub already ACCEPTED (the gate output, so divergence
+> isolates the fold path, never the gates) and records per-event state
+> divergence against `LiveHub`'s real accumulator. Zero send-path
+> risk; it is U5a's golden-parity proof machine either way: soak it
+> green, then flip the live path onto the lanes — or delete with
+> evidence. **U5d (Grafana + chaos drills) is open.**
 > The phasing table below is the original plan, kept as the record.
 
 > Status: design (2026-11-03). The plan calls U5 the roadmap's biggest
