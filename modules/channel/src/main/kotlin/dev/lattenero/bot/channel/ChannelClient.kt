@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Behavior
 import kap.Kap
 import kap.Process
 import kap.RestartPolicy
@@ -181,8 +182,8 @@ class ChannelClient(
     /** True while a hello_ok'd connection exists — the 💓/📡 of the status line. */
     val connected: Boolean get() = session != null
 
-    /** taskId → workspacePath — the subscriptions that survive reconnects. */
-    private val subscriptions = linkedMapOf<String, String>()
+    /** taskId → workspacePath — the subscriptions that survive reconnects (order = replay order). */
+    private val subscriptions = Behavior.of<Map<String, String>>(emptyMap())
 
     /** The client Process: reconnect as Kap policy, bugs under the convergence law. */
     fun asProcess(
@@ -303,7 +304,7 @@ class ChannelClient(
      * is harmless, re-subscribing replaces, §3.3).
      */
     private suspend fun replaySubscriptions(live: Session) {
-        val entries = synchronized(subscriptions) { subscriptions.toList() }
+        val entries = subscriptions.current.toList()
         for ((taskId, workspacePath) in entries) {
             runCatching { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
                 .onSuccess {
@@ -571,7 +572,7 @@ class ChannelClient(
 
     /** The remembered subscriptions right now — the leak's gauge reads THIS (scrape time, never cached). */
     val subscriptionCount: Int
-        get() = synchronized(subscriptions) { subscriptions.size }
+        get() = subscriptions.current.size
 
     /** The main view's current FOCUS (M3) — the previous one is dropped on a switch. */
     @Volatile
@@ -579,7 +580,7 @@ class ChannelClient(
 
     /** Remembers a subscription (replayed on every reconnect) and fires it now if a session is live. */
     suspend fun subscribe(taskId: String, workspacePath: String) {
-        synchronized(subscriptions) { subscriptions[taskId] = workspacePath }
+        subscriptions.update { current -> current + (taskId to workspacePath) }
         val live = session ?: return
         runCatching { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
             .onSuccess { logger.info { "channel subscribed taskId=$taskId (frame sent)" } }
@@ -606,7 +607,9 @@ class ChannelClient(
      * was never subscribed is a no-op (the map is the truth).
      */
     suspend fun unsubscribe(taskId: String) {
-        val remembered = synchronized(subscriptions) { subscriptions.remove(taskId) != null }
+        val remembered = subscriptions.decide { current ->
+            if (taskId in current) (current - taskId) to true else current to false
+        }
         if (!remembered) return
         val live = session ?: return
         runCatching { live.fire(ClientFrame.Unsubscribe("u${ids.incrementAndGet()}", taskId)) }
@@ -620,11 +623,11 @@ class ChannelClient(
      * the same map the reconnect replays. Null = the parent was never
      * subscribed (the wiring falls back to the default workspace).
      */
-    fun subscriptionWs(taskId: String): String? = synchronized(subscriptions) { subscriptions[taskId] }
+    fun subscriptionWs(taskId: String): String? = subscriptions.current[taskId]
 
     /** /nuclear's daemon half: forget everything so the next connect starts clean. */
     fun reset() {
-        synchronized(subscriptions) { subscriptions.clear() }
+        subscriptions.update { emptyMap() }
         session?.kill()
     }
 

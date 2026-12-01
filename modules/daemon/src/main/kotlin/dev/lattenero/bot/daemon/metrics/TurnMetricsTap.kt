@@ -1,6 +1,8 @@
 package dev.lattenero.bot.daemon.metrics
 
 import dev.lattenero.bot.channel.ServerFrame
+import dev.lattenero.bot.channel.decide
+import kap.Behavior
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -32,9 +34,19 @@ class TurnMetricsTap(
      */
     private data class TurnMark(val startedAtMs: Long, val forkTurn: String?)
 
-    private val lock = Any()
-    private val live = HashMap<String, TurnMark>()
-    private val sealed = LinkedHashMap<String, TurnMark>()
+    /**
+     * The tap's whole registry, one immutable value: a seal consults both maps
+     * and a burst dedupes against both, so every frame is ONE atomic transform
+     * (the `decide` step over kap's released `Behavior.getAndUpdate`). The
+     * metric calls run AFTER it — never under a monitor (the bus-tap
+     * invariant: no effect inside the decision).
+     */
+    private data class Marks(
+        val live: HashMap<String, TurnMark> = HashMap(),
+        val sealed: LinkedHashMap<String, TurnMark> = LinkedHashMap(),
+    )
+
+    private val marks = Behavior.of(Marks())
 
     fun onFrame(frame: ServerFrame.StreamEvent) {
         when ((frame.event["type"] as? JsonPrimitive)?.content) {
@@ -47,20 +59,32 @@ class TurnMetricsTap(
     private fun onRunStarted(frame: ServerFrame.StreamEvent) {
         val eventStart = long(frame.event, "startedAt")?.takeIf { it > 0 }
         val forkTurn = str(frame.event, "turnId")
-        synchronized(lock) {
-            val existing = live[frame.taskId]
-            if (existing != null) {
-                // a resubscribe burst re-emits the live turn's frames — the
-                // same fork turn or the same startedAt is the same turn
-                if (sameTurn(existing, eventStart, forkTurn)) return
-            } else {
-                // a burst replaying an ALREADY SEALED turn counts nothing
-                val mark = sealed[frame.taskId]
-                if (mark != null && sameTurn(mark, eventStart, forkTurn)) return
-            }
-            live[frame.taskId] = TurnMark(eventStart ?: frame.at.takeIf { it > 0 } ?: clockMs(), forkTurn)
-            metrics.turnStarted()
+        val now = clockMs()
+        val counted = marks.decide { state -> begin(state, frame, eventStart, forkTurn, now) }
+        if (counted) metrics.turnStarted()
+    }
+
+    /** The pure begin decision: a burst of the live or sealed same turn counts nothing. */
+    @Suppress("ReturnCount") // the two burst guards ARE the law
+    private fun begin(
+        state: Marks,
+        frame: ServerFrame.StreamEvent,
+        eventStart: Long?,
+        forkTurn: String?,
+        nowMs: Long,
+    ): Pair<Marks, Boolean> {
+        val existing = state.live[frame.taskId]
+        if (existing != null) {
+            // a resubscribe burst re-emits the live turn's frames — the
+            // same fork turn or the same startedAt is the same turn
+            if (sameTurn(existing, eventStart, forkTurn)) return state to false
+        } else {
+            // a burst replaying an ALREADY SEALED turn counts nothing
+            val mark = state.sealed[frame.taskId]
+            if (mark != null && sameTurn(mark, eventStart, forkTurn)) return state to false
         }
+        val mark = TurnMark(eventStart ?: frame.at.takeIf { it > 0 } ?: nowMs, forkTurn)
+        return state.copy(live = HashMap(state.live).apply { put(frame.taskId, mark) }) to true
     }
 
     private fun onSealed(frame: ServerFrame.StreamEvent) {
@@ -71,23 +95,44 @@ class TurnMetricsTap(
         }
         val eventStart = long(frame.event, "startedAt")?.takeIf { it > 0 }
         val forkTurn = str(frame.event, "turnId")
-        val startedAt: Long? = synchronized(lock) {
-            val state = live.remove(frame.taskId)
-            // a terminal frame with NO live turn on an already-sealed task is
-            // a burst replay — silence (a second seal would lie twice)
-            if (state == null && sealed.containsKey(frame.taskId)) return
-            sealed[frame.taskId] = TurnMark(
-                startedAtMs = state?.startedAtMs ?: eventStart ?: frame.at.takeIf { it > 0 } ?: clockMs(),
-                forkTurn = forkTurn,
-            )
-            if (sealed.size > SEAL_CAP) sealed.remove(sealed.keys.first())
-            state?.startedAtMs // null when the turn was witnessed only at its end
+        val now = clockMs()
+        val sealAt = frame.at.takeIf { it > 0 } ?: now
+        val decision = marks.decide { state -> seal(state, frame.taskId, eventStart, forkTurn, sealAt) }
+        if (decision is SealDecision.Sealed) {
+            val duration = decision.startedAtMs?.let { start -> (sealAt - start).coerceAtLeast(0) }
+            metrics.turnSealed(outcome, duration)
         }
-        val duration = startedAt?.let { start ->
-            val sealAt = frame.at.takeIf { it > 0 } ?: clockMs()
-            (sealAt - start).coerceAtLeast(0)
+    }
+
+    /** The seal's decision: a replay of an already-sealed turn is silence. */
+    private sealed interface SealDecision {
+        data object Replay : SealDecision
+
+        /** [startedAtMs] null = the turn was witnessed only at its end (no duration invented). */
+        data class Sealed(val startedAtMs: Long?) : SealDecision
+    }
+
+    /** The pure seal decision: both maps move together, the FIFO cap included. */
+    private fun seal(
+        state: Marks,
+        taskId: String,
+        eventStart: Long?,
+        forkTurn: String?,
+        sealAt: Long,
+    ): Pair<Marks, SealDecision> {
+        val liveMark = state.live[taskId]
+        // a terminal frame with NO live turn on an already-sealed task is
+        // a burst replay — silence (a second seal would lie twice)
+        if (liveMark == null && state.sealed.containsKey(taskId)) {
+            return state to SealDecision.Replay
         }
-        metrics.turnSealed(outcome, duration)
+        val mark = TurnMark(liveMark?.startedAtMs ?: eventStart ?: sealAt, forkTurn)
+        val live = HashMap(state.live).apply { remove(taskId) }
+        val sealed = LinkedHashMap(state.sealed).apply {
+            put(taskId, mark)
+            if (size > SEAL_CAP) remove(keys.first())
+        }
+        return state.copy(live = live, sealed = sealed) to SealDecision.Sealed(liveMark?.startedAtMs)
     }
 
     /** The bus's own turn-identity rule: the fork turn when present, else the start stamp. */

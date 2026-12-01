@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import dev.lattenero.bot.contracts.PyText
+import kap.Behavior
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -9,7 +10,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import java.util.concurrent.atomic.AtomicInteger
 
 /** The no-opaque-types law: the answers map's Int key is the 0-based question index. */
 typealias QuestionIndex = Int
@@ -481,10 +481,20 @@ class QuestionBoard(
     private val store: QuestionBoardStore? = null,
 ) {
 
-    private val lock = Any()
-    private val byShortId = LinkedHashMap<String, PendingQuestion>()
-    private val shortIdByRequestId = HashMap<String, String>()
-    private val counter = AtomicInteger(0)
+    /**
+     * The board's whole mutable state, one immutable value: both registry maps
+     * and the short-id counter travel together, so every decision (insert +
+     * evict, remove + index, advance) is ONE atomic transform (the `decide`
+     * step over kap's released `Behavior.getAndUpdate`). Effects (persist,
+     * send, edit) run AFTER the transform, never under it.
+     */
+    private data class BoardState(
+        val byShortId: LinkedHashMap<String, PendingQuestion> = LinkedHashMap(),
+        val shortIdByRequestId: HashMap<String, String> = HashMap(),
+        val nextId: Int = 0,
+    )
+
+    private val states = Behavior.of(BoardState())
 
     init {
         // THE RESTARTED BOARD (measured 4/11): the store's entries come back
@@ -495,22 +505,38 @@ class QuestionBoard(
         // does not parse only costs its counter seed; nextShortId's
         // collision loop keeps the ids unique regardless.
         store?.load()?.forEach { (sid, question) ->
-            byShortId[sid] = question
-            shortIdByRequestId[question.requestId] = sid
-            sid.removePrefix(SHORT_ID_PREFIX).toIntOrNull()?.let { n ->
-                if (n > counter.get()) counter.set(n)
+            states.update { current ->
+                current.copy(
+                    byShortId = LinkedHashMap(current.byShortId).apply { put(sid, question) },
+                    shortIdByRequestId = HashMap(current.shortIdByRequestId).apply {
+                        put(question.requestId, sid)
+                    },
+                    nextId = maxOf(
+                        current.nextId,
+                        sid.removePrefix(SHORT_ID_PREFIX).toIntOrNull() ?: 0,
+                    ),
+                )
             }
         }
     }
 
-    /** The next short id — collision-free even against the LOADED entries (a restart never re-issues q1). */
-    private fun nextShortId(): String =
-        generateSequence { "$SHORT_ID_PREFIX${counter.incrementAndGet()}" }
-            .first { it !in byShortId }
+    /**
+     * The next short id — collision-free even against the LOADED entries (a
+     * restart never re-issues q1). Pure: the seed travels in the state.
+     */
+    private fun nextShortId(state: BoardState): Pair<String, Int> {
+        val candidateId = state.nextId + 1
+        val candidate = "$SHORT_ID_PREFIX$candidateId"
+        return if (candidate in state.byShortId) {
+            nextShortId(state.copy(nextId = candidateId))
+        } else {
+            candidate to candidateId
+        }
+    }
 
     /** The disk shadow of every mutation — the write is the store's own (it degrades, never throws). */
     private fun persist() {
-        store?.save(synchronized(lock) { byShortId.toMap() })
+        store?.save(states.current.byShortId.toMap())
     }
 
     /**
@@ -521,27 +547,41 @@ class QuestionBoard(
      * Returns the question when a NEW one went out (null = not a question
      * or already pending).
      */
-    /** One insertion's under-lock outcome: the new short id + the cards the cap retired. */
+    /** One insertion's outcome: the new short id + the cards the cap retired. */
     private class Registration(val shortId: String, val evicted: List<PendingQuestion>)
+
+    /** The pure insert decision: dedupe by requestId, take the next short id, evict the overflow. */
+    private fun register(state: BoardState, question: PendingQuestion): Pair<BoardState, Registration?> {
+        if (question.requestId in state.shortIdByRequestId) return state to null
+        val (shortId, nextId) = nextShortId(state)
+        val inserted = state.copy(
+            byShortId = LinkedHashMap(state.byShortId).apply { put(shortId, question) },
+            shortIdByRequestId = HashMap(state.shortIdByRequestId).apply {
+                put(question.requestId, shortId)
+            },
+            nextId = nextId,
+        )
+        val (bounded, evicted) = evictOverflow(inserted)
+        return bounded to Registration(shortId, evicted)
+    }
+
+    /** The cap: the oldest entries leave both maps together, in one state. */
+    private fun evictOverflow(state: BoardState): Pair<BoardState, List<PendingQuestion>> {
+        val overflow = state.byShortId.size - REGISTRY_CAP
+        if (overflow <= 0) return state to emptyList()
+        val evictedIds = state.byShortId.keys.take(overflow)
+        val evicted = evictedIds.mapNotNull { state.byShortId[it] }
+        val kept = LinkedHashMap(state.byShortId).apply { evictedIds.forEach { remove(it) } }
+        val index = HashMap(state.shortIdByRequestId).apply {
+            evicted.forEach { remove(it.requestId) }
+        }
+        return state.copy(byShortId = kept, shortIdByRequestId = index) to evicted
+    }
 
     @Suppress("ReturnCount") // the dedupe's guards ARE the law
     suspend fun onStreamEvent(frame: ServerFrame.StreamEvent, taskTitle: String? = null): PendingQuestion? {
         val parsed = parseQuestionEvent(frame.event)?.copy(taskTitle = taskTitle) ?: return null
-        val registered = synchronized(lock) {
-            shortIdByRequestId[parsed.requestId]?.let { return null }
-            val sid = nextShortId()
-            shortIdByRequestId[parsed.requestId] = sid
-            byShortId[sid] = parsed
-            val evicted = mutableListOf<PendingQuestion>()
-            while (byShortId.size > REGISTRY_CAP) {
-                val eldest = byShortId.keys.first()
-                byShortId.remove(eldest)?.let { dropped ->
-                    shortIdByRequestId.remove(dropped.requestId)
-                    evicted.add(dropped)
-                }
-            }
-            Registration(sid, evicted)
-        }
+        val registered = states.decide { state -> register(state, parsed) } ?: return null
         persist() // the insert + the evictions are committed BEFORE the send flies
         // THE EVICTION'S HONESTY (measured 4/11): a retired card keeps armed
         // buttons whose taps now answer «no longer pending» — a dead
@@ -552,8 +592,13 @@ class QuestionBoard(
         }
         val mid = sendQuestion(questionText(parsed), questionKeyboard(registered.shortId, parsed))
         if (mid != null && mid > 0) {
-            synchronized(lock) {
-                byShortId[registered.shortId]?.let { byShortId[registered.shortId] = it.copy(mid = mid) }
+            states.update { state ->
+                val current = state.byShortId[registered.shortId] ?: return@update state
+                state.copy(
+                    byShortId = LinkedHashMap(state.byShortId).apply {
+                        put(registered.shortId, current.copy(mid = mid))
+                    },
+                )
             }
             persist() // the mid is part of the persisted state (the seal's edit target)
         }
@@ -561,7 +606,7 @@ class QuestionBoard(
     }
 
     /** The tap's lookup — null after a resolve (a second tap fails honestly). */
-    fun byShortId(shortId: String): PendingQuestion? = synchronized(lock) { byShortId[shortId] }
+    fun byShortId(shortId: String): PendingQuestion? = states.current.byShortId[shortId]
 
     /**
      * THE QUESTIONS' TASKS (14/11, the any-task law): every taskId with a
@@ -569,7 +614,7 @@ class QuestionBoard(
      * even after the task falls out of the activity window, so an app-side
      * answer still seals the phone's card.
      */
-    fun pendingTaskIds(): Set<String> = synchronized(lock) { byShortId.values.map { it.taskId }.toSet() }
+    fun pendingTaskIds(): Set<String> = states.current.byShortId.values.map { it.taskId }.toSet()
 
     /**
      * One recorded answer (a `qa:` tap's option value or the ✍️ arm's free
@@ -589,13 +634,8 @@ class QuestionBoard(
      * The same flight for a SET of values — the ✍️ line on a multi-select
      * question ([splitMultiValues]) REPLACES that question's picks.
      */
-    @Suppress("ReturnCount") // the guards ARE the law (the same honest shapes as onStreamEvent's dedupe)
     suspend fun answerAll(shortId: String, values: List<AnswerValue>): QuestionFlow? {
-        val step = synchronized(lock) {
-            val current = byShortId[shortId] ?: return null
-            if (current.kind != "elicitation") return null
-            advance(current, current.answers.set(current.questionIndex, values), shortId)
-        }
+        val step = states.decide { state -> advance(state, shortId, values) } ?: return null
         return flight(step, shortId)
     }
 
@@ -605,35 +645,54 @@ class QuestionBoard(
      * advances; the 📨 submit does. Null = the question is gone or is not a
      * multi-select one (the caller's honest miss).
      */
-    @Suppress("ReturnCount") // the guards ARE the law (the same honest shapes as answerAll's)
     suspend fun toggle(shortId: String, value: AnswerValue): PendingQuestion? {
-        val updated = synchronized(lock) {
-            val current = byShortId[shortId] ?: return null
-            if (current.kind != "elicitation" || !current.multiSelect) return null
-            current.copy(answers = current.answers.toggle(current.questionIndex, value)).also {
-                byShortId[shortId] = it
-            }
-        }
+        val updated = states.decide { state -> toggleState(state, shortId, value) } ?: return null
         persist()
         if (updated.mid > 0) editQuestion(updated.mid, questionText(updated), questionKeyboard(shortId, updated))
         return updated
     }
 
-    /** The multi-select SUBMIT: the stored set rides; the form advances/completes like [answerAll]. */
+    /** The pure multi-select toggle decision. */
     @Suppress("ReturnCount") // the guards ARE the law (the same honest shapes as answerAll's)
+    private fun toggleState(
+        state: BoardState,
+        shortId: String,
+        value: AnswerValue,
+    ): Pair<BoardState, PendingQuestion?> {
+        val current = state.byShortId[shortId] ?: return state to null
+        if (current.kind != "elicitation" || !current.multiSelect) return state to null
+        val updated = current.copy(answers = current.answers.toggle(current.questionIndex, value))
+        return state.copy(
+            byShortId = LinkedHashMap(state.byShortId).apply { put(shortId, updated) },
+        ) to updated
+    }
+
+    /** The multi-select SUBMIT: the stored set rides; the form advances/completes like [answerAll]. */
     suspend fun submit(shortId: String): QuestionFlow? {
-        val step = synchronized(lock) {
-            val current = byShortId[shortId] ?: return null
-            if (current.kind != "elicitation" || !current.multiSelect) return null
-            advance(current, current.answers, shortId)
-        }
+        val step = states.decide { state -> submitState(state, shortId) } ?: return null
         return flight(step, shortId)
     }
 
-    /** The shared advance: the next question on screen (stored) or the COMPLETED copy that flies. Under the lock. */
-    private fun advance(current: PendingQuestion, answers: QuestionAnswers, shortId: String): AnswerStep {
+    /** The pure submit decision: the current question's stored set is the answer. */
+    @Suppress("ReturnCount") // the guards ARE the law (the same honest shapes as answerAll's)
+    private fun submitState(state: BoardState, shortId: String): Pair<BoardState, AnswerStep?> {
+        val current = state.byShortId[shortId] ?: return state to null
+        if (current.kind != "elicitation" || !current.multiSelect) return state to null
+        return advance(state, shortId, current.answers[current.questionIndex])
+    }
+
+    /** The shared advance: the next question on screen (stored) or the COMPLETED copy that flies. */
+    @Suppress("ReturnCount") // the guards ARE the law (the same honest shapes as answerAll's)
+    private fun advance(
+        state: BoardState,
+        shortId: String,
+        values: List<AnswerValue>,
+    ): Pair<BoardState, AnswerStep?> {
+        val current = state.byShortId[shortId] ?: return state to null
+        if (current.kind != "elicitation") return state to null
+        val answers = current.answers.set(current.questionIndex, values)
         val next = current.questions.getOrNull(current.questionIndex + 1)
-        if (next == null) return AnswerStep.Flies(current.copy(answers = answers))
+        if (next == null) return state to AnswerStep.Flies(current.copy(answers = answers))
         val advanced = current.copy(
             questionIndex = current.questionIndex + 1,
             answers = answers,
@@ -642,8 +701,9 @@ class QuestionBoard(
             options = next.options,
             multiSelect = next.multiSelect,
         )
-        byShortId[shortId] = advanced
-        return AnswerStep.Stored(advanced)
+        return state.copy(
+            byShortId = LinkedHashMap(state.byShortId).apply { put(shortId, advanced) },
+        ) to AnswerStep.Stored(advanced)
     }
 
     /** The step's effects: persist + redraw the advanced card, or hand the completed copy to the caller. */
@@ -668,24 +728,28 @@ class QuestionBoard(
 
     /** The honest seal: edit the question message with the outcome, drop the buttons, drop the entry. */
     suspend fun resolve(shortId: String, outcome: String) {
-        val question = synchronized(lock) {
-            val removed = byShortId.remove(shortId)
-            removed?.let { shortIdByRequestId.remove(it.requestId) }
-            removed
-        } ?: return
-        persist() // the seal empties the registry — the store follows (one lock pass, both maps)
+        val question = states.decide { state -> removeState(state, shortId) } ?: return
+        persist() // the seal empties the registry — the store follows (one transform, both maps)
         if (question.mid > 0) editQuestion(question.mid, outcome, null)
+    }
+
+    /** The pure remove decision: both maps lose the entry together. */
+    private fun removeState(state: BoardState, shortId: String): Pair<BoardState, PendingQuestion?> {
+        val removed = state.byShortId[shortId] ?: return state to null
+        val kept = LinkedHashMap(state.byShortId).apply { remove(shortId) }
+        val index = HashMap(state.shortIdByRequestId).apply { remove(removed.requestId) }
+        return state.copy(byShortId = kept, shortIdByRequestId = index) to removed
     }
 
     /** The response event's guard: answered from the app → seal the phone's message too. */
     suspend fun resolveByRequestId(requestId: String, outcome: String) {
-        val shortId = synchronized(lock) { shortIdByRequestId[requestId] } ?: return
+        val shortId = states.current.shortIdByRequestId[requestId] ?: return
         resolve(shortId, outcome)
     }
 
     /** The stale guard: the turn sealed/died → every pending question of that task is honestly dead. */
     suspend fun resolveTask(taskId: String, outcome: String) {
-        val ids = synchronized(lock) { byShortId.filterValues { it.taskId == taskId }.keys.toList() }
+        val ids = states.current.byShortId.filterValues { it.taskId == taskId }.keys.toList()
         ids.forEach { resolve(it, outcome) }
     }
 

@@ -1,10 +1,12 @@
 package dev.lattenero.bot.daemon.otel
 
+import dev.lattenero.bot.channel.decide
 import io.opentelemetry.api.common.AttributeKey
 import io.opentelemetry.api.trace.Span
 import io.opentelemetry.api.trace.StatusCode
 import io.opentelemetry.api.trace.Tracer
 import io.opentelemetry.context.Context
+import kap.Behavior
 import java.util.concurrent.TimeUnit
 
 /**
@@ -38,10 +40,10 @@ import java.util.concurrent.TimeUnit
  * THE TAP INVARIANT ([TurnSpanTracker]'s law, mirrored at the edge): these
  * handlers fire UNDER the tracker's monitor — they must stay pump-owned,
  * exception-guarded ([GuardedSpanTaps] below is the edge's guard) and
- * IO-free — compute under lock, emit after, or the lock becomes a latency
- * stall. Span start/end are in-memory SDK calls; the EXPORT is async, it
- * rides the OTel SDK's own batch thread — the reason this class may sit
- * inside a lock at all: nothing here ever waits on network or disk.
+ * IO-free. The registries are kap `Behavior` values: each map decision is one
+ * atomic transform, no monitor of our own. Span start/end are in-memory SDK
+ * calls; the EXPORT is async, it rides the OTel SDK's own batch thread —
+ * nothing here ever waits on network or disk.
  */
 // one private handler per event kind — the class IS the edge's mapping
 @Suppress("TooManyFunctions")
@@ -50,9 +52,8 @@ class OtelSpanTaps(private val tracer: Tracer) : SpanTaps {
     /** The live root span plus the context its children parent to. */
     private data class RootSpan(val span: Span, val context: Context)
 
-    private val lock = Any()
-    private val turns = HashMap<String, RootSpan>()
-    private val tools = HashMap<String, Span>()
+    private val turns = Behavior.of<Map<String, RootSpan>>(emptyMap())
+    private val tools = Behavior.of<Map<String, Span>>(emptyMap())
 
     override fun on(event: SpanTapEvent) {
         when (event) {
@@ -71,28 +72,34 @@ class OtelSpanTaps(private val tracer: Tracer) : SpanTaps {
         event.forkTurn?.let { builder.setAttribute(ATTR_FORK_TURN, it) }
         if (event.midFlight) builder.setAttribute(ATTR_MIDFLIGHT, true)
         val span = builder.startSpan()
-        synchronized(lock) { turns[event.sid] = RootSpan(span, Context.root().with(span)) }
+        turns.update { current ->
+            current + (event.sid to RootSpan(span, Context.root().with(span)))
+        }
     }
 
     /** The fork's own title, set on the live span (attributes may move until the end). */
     private fun onTurnTitled(event: SpanTapEvent.TurnTitled) {
-        val root = synchronized(lock) { turns[event.sid] } ?: return
+        val root = turns.current[event.sid] ?: return
         root.span.setAttribute(ATTR_TITLE, event.title)
     }
 
     private fun onToolStart(event: SpanTapEvent.ToolStart) {
-        val root = synchronized(lock) { turns[event.sid] } ?: return // a child needs its root — never orphaned
+        val root = turns.current[event.sid] ?: return // a child needs its root — never orphaned
         val builder = tracer.spanBuilder(SPAN_TOOL)
             .setParent(root.context)
             .setStartTimestamp(event.atMs, TimeUnit.MILLISECONDS)
             .setAttribute(ATTR_SID, event.sid)
         if (event.tool.isNotEmpty()) builder.setAttribute(ATTR_TOOL_NAME, event.tool)
         val span = builder.startSpan()
-        synchronized(lock) { tools[event.toolCallId] = span }
+        tools.update { current -> current + (event.toolCallId to span) }
     }
 
     private fun onToolEnd(event: SpanTapEvent.ToolEnd) {
-        val span = synchronized(lock) { tools.remove(event.toolCallId) } ?: return // never opened here: no lie
+        // never opened here: no lie — the atomic remove is the honest miss
+        val span = tools.decide { current ->
+            val open = current[event.toolCallId]
+            if (open == null) current to null else (current - event.toolCallId) to open
+        } ?: return
         event.ok?.let { span.setAttribute(ATTR_TOOL_OK, it) }
         if (event.ok == false) span.setStatus(StatusCode.ERROR)
         event.chars?.let { span.setAttribute(ATTR_TOOL_CHARS, it.toLong()) }
@@ -101,7 +108,11 @@ class OtelSpanTaps(private val tracer: Tracer) : SpanTaps {
     }
 
     private fun onTurnEnd(event: SpanTapEvent.TurnEnd) {
-        val root = synchronized(lock) { turns.remove(event.sid) } ?: return // never opened here: no lie
+        // never opened here: no lie — the atomic remove is the honest miss
+        val root = turns.decide { current ->
+            val open = current[event.sid]
+            if (open == null) current to null else (current - event.sid) to open
+        } ?: return
         event.outcome?.let { root.span.setAttribute(ATTR_OUTCOME, it) }
         event.error?.let { root.span.setAttribute(ATTR_ERROR, it) }
         if (event.outcome == OUTCOME_FAILED) root.span.setStatus(StatusCode.ERROR)
