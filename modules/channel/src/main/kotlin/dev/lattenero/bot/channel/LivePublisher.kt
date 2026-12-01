@@ -3,6 +3,7 @@ package dev.lattenero.bot.channel
 import dev.lattenero.bot.contracts.PyText
 import dev.lattenero.bot.transport.TgConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Behavior
 import kap.Kap
 import kap.Process
 import kap.RestartPolicy
@@ -11,7 +12,6 @@ import kap.Signal
 import kap.process
 import kap.repeat
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
@@ -28,7 +28,7 @@ private val logger = KotlinLogging.logger {}
  * heartbeat, the staleness tick) is a [RenderEvent] into the same pure
  * step; no `.copy` mutation lives outside [reduce] anymore. This is the
  * visible escape hatch of policy §7 — the state is a value, the holder is
- * the scan's materialized accumulator (a StateFlow: the fold's output,
+ * the scan's materialized accumulator (a kap `Behavior`: the fold's output,
  * held), and every transition is the reducer's (tested) decision.
  */
 // the hub is the fold's edge: one method per honest verb (apply/pin/
@@ -67,7 +67,7 @@ class LiveHub(
     }
 
     /** THE SCAN'S ACCUMULATOR — the fold's state, held. Written ONLY by [fold]. */
-    private val states = MutableStateFlow<TurnLive?>(null)
+    private val states = Behavior.of<TurnLive?>(null)
 
     /**
      * THE SEALED MEMORY (11/11): the turns that sealed recently — a sealed
@@ -104,10 +104,8 @@ class LiveHub(
      * only matters for the frame events (an edit's +N/−M); the verbs fold
      * with the house default, which they never touch.
      */
-    private fun fold(event: RenderEvent, differ: LineDiffer): TurnLive? {
-        states.value = reduce(states.value, event, differ)
-        return states.value
-    }
+    private fun fold(event: RenderEvent, differ: LineDiffer): TurnLive? =
+        states.update { state -> reduce(state, event, differ) }
 
     /**
      * One stream event folded in; answers the state after the fold.
@@ -122,7 +120,7 @@ class LiveHub(
         differ: LineDiffer = SimpleLineDiffer,
     ): TurnLive? = mutex.withLock {
         // the pinned view owns the hub: drop everyone else's frames whole
-        if (pinnedTaskId != null && frame.taskId != pinnedTaskId) return@withLock states.value
+        if (pinnedTaskId != null && frame.taskId != pinnedTaskId) return@withLock states.current
         // THE CHILD'S OWN STREAM (12/11): an auto-subscribed child session's
         // frames fold into the watched parent's child windows — NEVER a task
         // switch. A pinned or held child's own frames passed the gates above
@@ -142,7 +140,7 @@ class LiveHub(
         // nulls the fold; a fold-borne hold died with it and the loop
         // returned at the next traffic). The implicit pre-attach world holds
         // nothing and keeps the traffic-following law.
-        if (heldTaskId != null && frame.taskId != heldTaskId) return@withLock states.value
+        if (heldTaskId != null && frame.taskId != heldTaskId) return@withLock states.current
         // THE SEALED MEMORY'S GATE (11/11): a sealed turn's late frames are
         // the reburst, never new output — dropped whole. Only a task_run_started
         // carrying a STRICTLY NEWER start stamp (a genuinely new turn; the
@@ -152,21 +150,21 @@ class LiveHub(
         if (sealedStamp != null) {
             val isNewTurn = StreamEvents.type(frame.event) == StreamEvents.RUN_STARTED &&
                 (sealedStamp == 0L || StreamEvents.startedAt(frame.event) > sealedStamp)
-            if (!isNewTurn) return@withLock states.value
+            if (!isNewTurn) return@withLock states.current
             recentlySealed = recentlySealed.filterNot { it.first == frame.taskId }
         }
         // THE LANE SCOPE IS THE FOLD'S (U5c): the card's own watchedLane —
         // a task switch is also a lane-switch (a foreign task's state
         // carries no scope), so the scope dies with the task by
         // construction, not by a second var to clear.
-        val scope = states.value?.takeIf { it.taskId == frame.taskId }?.watchedLane
+        val scope = states.current?.takeIf { it.taskId == frame.taskId }?.watchedLane
         // a lane-scoped card folds ONLY its subagent's events plus the root
         // tool's own lifecycle (arrival/close — the honest end signal)
         if (scope != null) {
             val ev = frame.event
             val passes = StreamEvents.parentToolUseId(ev) == scope ||
                 StreamEvents.toolId(ev) == scope
-            if (!passes) return@withLock states.value
+            if (!passes) return@withLock states.current
         }
         // THE SHADOW'S RECEIPT (B4): the accepted frame leaves with the
         // stamp the fold used and the fold's own post-state — one tap,
@@ -193,7 +191,7 @@ class LiveHub(
      */
     private fun routeChild(frame: ServerFrame.StreamEvent, nowMs: Long, differ: LineDiffer): TurnLive? {
         val agentId = subagentAgentIdOf(frame.taskId)
-        val lane = states.value?.tools
+        val lane = states.current?.tools
             ?.firstOrNull { it.status == null && it.subagentAgentId == agentId }
         val type = StreamEvents.type(frame.event)
         when {
@@ -211,7 +209,7 @@ class LiveHub(
                 (type == StreamEvents.TOOL_CALL || type == StreamEvents.TOOL_UPDATE) ->
                 foldChildTool(frame, nowMs, lane, agentId, differ)
         }
-        return states.value
+        return states.current
     }
 
     /**
@@ -232,7 +230,7 @@ class LiveHub(
         agentId: String,
         differ: LineDiffer,
     ) {
-        val parentTaskId = states.value?.taskId ?: return
+        val parentTaskId = states.current?.taskId ?: return
         fun rebase(tool: ToolCall) = tool.copy(
             toolId = childToolLaneId(agentId, tool.toolId),
             parentToolUseId = lane.toolId,
@@ -293,7 +291,7 @@ class LiveHub(
     }
 
     /** The current lane scope — read FROM the fold (the sa: tap's resolution and tests). */
-    suspend fun watchedLaneId(): String? = mutex.withLock { states.value?.watchedLane }
+    suspend fun watchedLaneId(): String? = mutex.withLock { states.current?.watchedLane }
 
     /**
      * The card's real title, resolved OUTSIDE the stream (the fork's
@@ -381,7 +379,7 @@ class LiveHub(
         mutex.withLock { fold(RenderEvent.Page(boxId, pageIndex), SimpleLineDiffer) }
     }
 
-    suspend fun peek(): TurnLive? = mutex.withLock { states.value }
+    suspend fun peek(): TurnLive? = mutex.withLock { states.current }
 
     /**
      * THE SEALED BOXES' ARCHIVE: a box's MESSAGE outlives the turn that
@@ -395,7 +393,7 @@ class LiveHub(
 
     /** A box by wire id — the LIVE turn's first, then the sealed archive. */
     suspend fun box(boxId: Int): BoxLive? = mutex.withLock {
-        states.value?.boxes?.firstOrNull { it.boxId == boxId }
+        states.current?.boxes?.firstOrNull { it.boxId == boxId }
             ?: sealedBoxes.firstOrNull { it.boxId == boxId }
     }
 
@@ -412,14 +410,14 @@ class LiveHub(
             emptyList()
         } else {
             // newest seal first; the archive is bounded like the live list
-            (states.value?.boxes.orEmpty() + sealedBoxes).distinctBy { it.boxId }.take(SEALED_BOX_CAP)
+            (states.current?.boxes.orEmpty() + sealedBoxes).distinctBy { it.boxId }.take(SEALED_BOX_CAP)
         }
         if (sealedTaskId != null) {
             // THE SEALED MEMORY WRITES ITSELF (11/11): the turn that sealed
             // enters the reburst gate carrying its own start stamp — the
             // discriminator between the reburst's head and a genuinely new
             // turn's head. Bounded, newest first.
-            val stamp = states.value?.startedAtMs ?: 0L
+            val stamp = states.current?.startedAtMs ?: 0L
             recentlySealed = (listOf(sealedTaskId to stamp) + recentlySealed).take(SEALED_MEMORY_CAP)
         }
         fold(RenderEvent.Clear, SimpleLineDiffer)
