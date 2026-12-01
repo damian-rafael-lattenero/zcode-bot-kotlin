@@ -9,6 +9,8 @@ import kap.Process
 import kap.RestartPolicy
 import kap.Schedule
 import kap.Signal
+import kap.bestEffort
+import kap.evalGraph
 import kap.process
 import kap.repeat
 import kotlinx.coroutines.CancellationException
@@ -646,7 +648,11 @@ class LivePublisher(
     private suspend fun refreshGifts(nowMs: Long) {
         if (nowMs - giftsAttemptAtMs < GIFTS_REFRESH_MS) return
         giftsAttemptAtMs = nowMs
-        val snapshot = runCatching { gifts() }.getOrNull() ?: return
+        // The 5.6 error envelope: an ordinary failure is reported and dropped,
+        // a cancellation rethrows by construction (never the runCatching trap).
+        val snapshot = Kap { gifts() }
+            .bestEffort { error -> logger.debug(error) { "gifts refresh failed (best effort)" } }
+            .evalGraph() ?: return
         giftsSnapshot = snapshot
         giftsOkAtMs = nowMs
     }
