@@ -7,11 +7,7 @@ import kap.Backpressure
 import kap.Kap
 import kap.KapStream
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.merge
-import kotlinx.coroutines.flow.scan
 import kotlinx.serialization.json.JsonObject
 
 /**
@@ -538,13 +534,12 @@ fun mapKap(frames: Flow<ServerFrame>, nowMs: () -> Long): KapStream<RenderEvent>
 data class StampedFrame(val frame: ServerFrame, val nowMs: Long)
 
 /** The stamped head: [mapKap] without the clock thunk. */
-fun mapKapOf(frames: Flow<StampedFrame>): KapStream<RenderEvent> {
-    val classified = KapStream.from(frames)
+fun mapKapOf(frames: Flow<StampedFrame>): KapStream<RenderEvent> =
+    KapStream.from(frames)
         // EXACT at this stage by definition: classify is pure and total —
-        // a frame's event exists before the stage is even named.
-        .mapKap { f -> Kap { classify(f.frame, f.nowMs) } }
-    return KapStream.from(classified.asFlow().mapNotNull { it })
-}
+        // a frame's event exists before the stage is even named. The null
+        // (not render material) is a DECLINE, dropped by the same stage.
+        .mapNotNullKap { f -> Kap { classify(f.frame, f.nowMs) } }
 
 /** The spine's first named stage: the classified stream with slack, exact. */
 internal fun KapStream<RenderEvent>.withStageSlack(slots: Int = SPINE_SLOTS): KapStream<RenderEvent> =
@@ -622,17 +617,11 @@ fun spineOf(
     val ticks = KapStream.from(ticker)
         .mapKap { ms -> Kap { RenderEvent.Tick(ms) } }
         .dropOldest(1) // THE STALENESS TICKER — the freshest tick is the only one
-    return KapStream.from(merge(thoughts.asFlow(), exact.asFlow(), ticks.asFlow()))
-        .let { merged ->
-            KapStream.from(
-                merged.asFlow()
-                    // the scan's seed emission (the unborn state) is NOT an
-                    // event's state — the consumers' contract is ONE STATE
-                    // PER EVENT; the seed is the accumulator, never output
-                    .scan<RenderEvent, RenderState?>(RenderState.empty) { acc, e -> reduce(acc, e, differ) }
-                    .drop(1),
-            )
-        }
+    return KapStream.merge(thoughts, exact, ticks)
+        // the scan's seed (the unborn state) is the ACCUMULATOR, never an
+        // event's state: the stage emits one state per event — the
+        // consumers' contract — so no drop(1) follows it.
+        .scan<RenderState?>(RenderState.empty) { acc, e -> reduce(acc, e, differ) }
         .asFlow()
 }
 
