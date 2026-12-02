@@ -392,24 +392,24 @@ object Keyboards {
     }
 
     /**
-     * THE LIVE CARD's keyboard while a turn runs: ONE 🌙 row per open
-     * dispatch lane (`bgc:<toolId tail>`), and that is ALL — the owner's
-     * verdict: the GENERAL turn demote (`bgd:`) is dangerous from the
-     * phone and is never rendered again; only the per-lane demote
-     * survives, so the card can demote ONE Agent tool call while the rest
-     * of the turn stays in the foreground. The lane keeps running and
-     * still delivers its result at seal. THE DEAD-TARGET LAW: only OPEN
-     * lanes earn a row (the caller passes dispatch lanes, open by
+     * THE LIVE CARD's keyboard while a turn runs: ONE general
+     * `🌙 Go to background` row (`bgd:<sid>`) FIRST, then one 🌙 row per
+     * open dispatch lane (`bgc:<toolId tail>`). The general tap demotes
+     * the whole turn; a lane tap demotes that ONE Agent tool call while
+     * the rest of the turn stays in the foreground. Both keep running and
+     * still deliver their result at seal. THE DEAD-TARGET LAW: only OPEN
+     * lanes earn a lane row (the caller passes dispatch lanes, open by
      * definition; the status gate is the defensive second lock). Blank sid
-     * = no card = no keyboard at all, and no open lanes = no keyboard at
-     * all (an empty keyboard is decoration, not an honest tap surface).
-     * Every data rides the shared LANE_TAIL law, well under 64 bytes.
+     * = no card = no keyboard at all; a running card with no open lanes
+     * still earns the general row. Every data rides the shared sid/tail
+     * law, well under 64 bytes.
      */
     fun liveCard(sid: String, lanes: List<ToolLive>): JsonObject? {
+        if (sid.isBlank()) return null
         val open = lanes.filter { it.status == null }
-        if (sid.isBlank() || open.isEmpty()) return null
         return buildJsonObject {
             putJsonArray("inline_keyboard") {
+                add(buildJsonArray { add(button(BG_TURN_LABEL, "bgd:$sid")) })
                 open.forEach { lane ->
                     add(
                         buildJsonArray {
@@ -654,7 +654,10 @@ object Keyboards {
     /** The stop tap's own button — the ⏹️ beside the ▶️/✍️, the action it names. */
     private const val STOP_BUTTON = "⏹️"
 
-    /** The background demote's mark — the per-lane 🌙 rows only (no turn row). */
+    /** The general turn demote's label — the first row of every running live card. */
+    private const val BG_TURN_LABEL = "🌙 Go to background"
+
+    /** The background demote's mark — the per-lane 🌙 rows. */
     private const val BG_MARK = "🌙"
 
     private const val TITLE_CAP = 34

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -151,11 +152,10 @@ class KeyboardsTest {
     }
 
     @Test
-    fun liveCardIsOnlyOneMoonPerOpenLane() {
-        // THE LIVE CARD: ONE 🌙 row per running dispatch lane — the
-        // per-lane demote (bgc:) rides the toolId's shared tail; a CLOSED
-        // lane earns no row (nothing left to demote). The owner's verdict:
-        // the GENERAL turn demote (bgd:) is gone from the card for good.
+    fun liveCardLeadsWithTheGeneralDemoteThenOneMoonPerOpenLane() {
+        // THE LIVE CARD: the general 🌙 turn demote first (bgd:$sid), then
+        // one 🌙 per running dispatch lane (bgc:<toolId tail>). A CLOSED
+        // lane earns no lane row (nothing left to demote).
         val open = ToolLive(
             toolId = "toolu_open1234567890",
             name = "Task",
@@ -170,19 +170,25 @@ class KeyboardsTest {
             openedAtMs = 1,
             status = "completed",
         )
-        val rows = rowsOf(Keyboards.liveCard("ses_live", listOf(open, closed))!!)
-        assertEquals(1, rows.size, "only the OPEN lane; the closed lane is no row at all")
+        val keyboard = assertNotNull(
+            Keyboards.liveCard("ses_live", listOf(open, closed)),
+            "the running live card keyboard",
+        )
+        val rows = rowsOf(keyboard)
+        assertEquals(2, rows.size, "the general row plus the OPEN lane; the closed lane is no row at all")
+        assertEquals(
+            listOf("🌙 Go to background" to "bgd:ses_live"),
+            rows[0],
+            "the whole-turn demote is the first row",
+        )
         assertEquals(
             listOf("🌙 root-cause hunter" to "bgc:" + open.toolId.takeLast(Keyboards.LANE_TAIL)),
-            rows[0],
+            rows[1],
             "one 🌙 per open lane, the toolId tail as the address",
         )
-        assertTrue(
-            buttons(Keyboards.liveCard("ses_live", listOf(open))!!).none { it.second.startsWith("bgd:") },
-            "the general turn demote is never rendered again",
-        )
-        // the lane's data is tiny — the 64-byte law never even breathes
+        // both datas are tiny — the 64-byte law never even breathes
         assertTrue(Keyboards.callbackDataValid(rows[0].single().second))
+        assertTrue(Keyboards.callbackDataValid(rows[1].single().second))
     }
 
     @Test
@@ -192,16 +198,29 @@ class KeyboardsTest {
     }
 
     @Test
-    fun liveCardWithoutOpenLanesIsNoKeyboardAtAll() {
-        // no open lanes → no keyboard at all (an empty keyboard is
-        // decoration, not an honest tap surface); a closed lane alone is
-        // the same silence — nothing is left to demote
-        assertNull(Keyboards.liveCard("ses_live", emptyList()))
-        assertNull(
+    fun liveCardWithoutOpenLanesKeepsTheGeneralDemote() {
+        // a running card with no open dispatch lane still earns the
+        // general 🌙 row; a closed lane alone changes nothing
+        val noLanes = assertNotNull(
+            Keyboards.liveCard("ses_live", emptyList()),
+            "the general row with no open lanes",
+        )
+        assertEquals(
+            listOf(listOf("🌙 Go to background" to "bgd:ses_live")),
+            rowsOf(noLanes),
+            "no open lanes → the general row alone",
+        )
+        val closedOnly = assertNotNull(
             Keyboards.liveCard(
                 "ses_live",
                 listOf(ToolLive(toolId = "toolu_closed", name = "Agent", openedAtMs = 1, status = "completed")),
             ),
+            "the general row with only a closed lane",
+        )
+        assertEquals(
+            listOf(listOf("🌙 Go to background" to "bgd:ses_live")),
+            rowsOf(closedOnly),
+            "a closed lane earns no lane row — the general row remains",
         )
     }
 

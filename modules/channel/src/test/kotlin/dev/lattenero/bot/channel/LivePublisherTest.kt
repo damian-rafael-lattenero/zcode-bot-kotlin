@@ -155,7 +155,39 @@ class LivePublisherTest {
     }
 
     @Test
-    fun anAttachToAnIdleSessionBirthsItsHonestCard() = runTest {
+    fun theRunningCardWithoutDispatchLanesWearsTheGeneralMoonAndClearsItAtSeal(): Unit = runTest {
+        // The whole-turn demote does not depend on an Agent lane: a plain
+        // Thinking turn is born with bgd:$taskId, and the seal's null
+        // keyboard removes it.
+        val taskId = "task-bgd"
+        val hub = LiveHub()
+        hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
+        hub.apply(
+            frame(taskId, "agent_thought_chunk", at = 1_050, "content" to JsonPrimitive("thinking")),
+            nowMs = 1_050,
+        )
+        val wire = Wire()
+        val publisher = publisher(wire, hub)
+        publisher.tick()
+        val birth = cardBodies(wire).first().first
+        assertTrue("\"reply_markup\"" in birth, "the running card wears a keyboard: $birth")
+        assertTrue("bgd:$taskId" in birth, "the general turn demote reaches the wire: $birth")
+        assertTrue("Go to background" in birth, "the exact label reaches the wire: $birth")
+
+        hub.apply(
+            frame(taskId, "task_complete", at = 1_100, "stopReason" to JsonPrimitive("completed")),
+            nowMs = 1_100,
+        )
+        val sealStart = wire.bodies.size
+        publisher.tick()
+        val sealed = wire.bodies.drop(sealStart)
+        assertTrue(sealed.isNotEmpty(), "the seal speaks")
+        assertTrue(sealed.none { "bgd:$taskId" in it.first }, "the seal clears the keyboard: $sealed")
+        assertTrue(sealed.none { "\"reply_markup\"" in it.first }, "the seal carries no markup: $sealed")
+    }
+
+    @Test
+    fun anAttachToAnIdleSessionBirthsItsHonestCard(): Unit = runTest {
         // THE 5/11 BLANK CARD (the owner: «silencio de radio total»): the sa:
         // attach to a STORED child whose turn was over seeded an Idle state
         // the publisher refused to birth — the phone showed NOTHING. The
