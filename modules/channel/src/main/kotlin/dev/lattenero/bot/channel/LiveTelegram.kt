@@ -168,10 +168,11 @@ class LiveTelegram(
         if (cooldown.active()) return null
         return try {
             val text = blocks.joinToString("\n\n") { block ->
-                val body = block["text"]?.let { it as? JsonPrimitive }?.content ?: ""
+                val body = RichVoice.plainText(block)
                 when (block["type"]?.let { it as? JsonPrimitive }?.content) {
                     "pre" -> "<pre>${PyText.esc(body)}</pre>"
                     "paragraph" -> PyText.esc(body) // normal text, no container
+                    "table" -> "<pre>${PyText.esc(body)}</pre>" // keep the columns the fallback can
                     "expandable_blockquote" -> "<blockquote expandable>${PyText.esc(body)}</blockquote>"
                     else -> "<blockquote>${PyText.esc(body)}</blockquote>"
                 }

@@ -16,6 +16,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -108,7 +110,40 @@ class LiveTelegramRichTest {
     }
 
     @Test
-    fun theRichEditPostsTheMessageIdAndTheRichField() = runTest {
+    fun aRejectedTableFallsBackToItsCells(): Unit = runTest {
+        var calls = 0
+        val api = TgApi({ cfg }, engineFactory = engine { req ->
+            seen.add(req)
+            calls += 1
+            if (calls == 1) {
+                respond(
+                    """{"ok":false,"error_code":400,"description":"RICH_MESSAGE_CONTENT_REQUIRED"}""",
+                    HttpStatusCode.BadRequest,
+                )
+            } else {
+                respond("""{"ok":true,"result":{"message_id":88}}""", HttpStatusCode.OK)
+            }
+        })
+        val tg = LiveTelegram(api, Cooldown(readFile = { null }))
+        val table = buildJsonObject {
+            put("type", "table")
+            put(
+                "cells",
+                buildJsonArray {
+                    add(buildJsonArray { add(buildJsonObject { put("text", "cell-content") }) })
+                },
+            )
+        }
+        assertEquals(88L, tg.sendRich(cfg, listOf(table)))
+        val fallback = requireNotNull(bodyOf(seen[1])["text"]?.jsonPrimitive) {
+            "the fallback request lost its text"
+        }.content
+        assertTrue("cell-content" in fallback, "the table fallback must carry its cells: $fallback")
+        Unit
+    }
+
+    @Test
+    fun theRichEditPostsTheMessageIdAndTheRichField(): Unit = runTest {
         val tg = telegram(HttpStatusCode.OK, """{"ok":true,"result":true}""")
         assertTrue(tg.editRichHtml(cfg, 7, "<b>x</b>"))
         val req = seen.single()

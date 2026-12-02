@@ -50,22 +50,32 @@ object RichVoice {
     }
 
     /**
-     * Whether a block carries anything the phone can show. The 2/12 lesson:
-     * a NON-empty block list can still compose to an empty rich body, so the
-     * send leg must judge content, not list size. Paragraph/pre/quote text
-     * may be a primitive or an inline-run array; a table carries its content
-     * in its cells.
+     * The block as plain text for the classic fallback, and the content test
+     * for the rich lane. The 2/12 lesson: a NON-empty block list can compose
+     * to an empty rich body, so the send leg judges content, not list size.
+     * Paragraph/pre/quote text may be a primitive or an inline-run array; a
+     * table carries its content in its cells.
      */
-    fun hasContent(block: JsonObject): Boolean = when (block["type"]?.jsonPrimitive?.content) {
-        "table" -> hasText(block["cells"])
-        else -> hasText(block["text"])
+    fun plainText(block: JsonObject): String = when (block["type"]?.jsonPrimitive?.content) {
+        "table" -> tableText(block)
+        else -> textOf(block["text"])
     }
 
-    private fun hasText(element: JsonElement?): Boolean = when (element) {
-        is JsonPrimitive -> element.isString && element.content.isNotBlank()
-        is JsonArray -> element.any(::hasText)
-        is JsonObject -> hasText(element["text"])
-        else -> false
+    /** Whether [plainText] has anything the phone can show. */
+    fun hasContent(block: JsonObject): Boolean = plainText(block).isNotBlank()
+
+    private fun tableText(block: JsonObject): String {
+        val rows = block["cells"] as? JsonArray ?: return ""
+        return rows.joinToString("\n") { row ->
+            (row as? JsonArray)?.joinToString(" · ") { cell -> textOf((cell as? JsonObject)?.get("text")) } ?: ""
+        }.trim()
+    }
+
+    private fun textOf(element: JsonElement?): String = when (element) {
+        is JsonPrimitive -> if (element.isString) element.content else ""
+        is JsonArray -> element.joinToString("") { textOf(it) }
+        is JsonObject -> textOf(element["text"])
+        else -> ""
     }
 
     /**
