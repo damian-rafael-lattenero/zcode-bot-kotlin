@@ -79,6 +79,9 @@ class LivePublisherTest {
         pngShots: PngShots? = null,
         /** The CLASSIC throat's own capture (null = the [speak] double). */
         speakPlain: (suspend (String, JsonObject?) -> Long?)? = null,
+        /** THE IMPORTANT THROAT's own capture (null = the same [spoken] double). */
+        speakImportant: (suspend (String, JsonObject?) -> Long?)? = null,
+        speakImportantPlain: (suspend (String, JsonObject?) -> Long?)? = null,
         // NOT last: the existing tests' trailing lambda binds resolveTitle
         onSeal: suspend (SealFacts) -> Unit = {},
         resolveTitle: suspend (String) -> String? = { null },
@@ -100,6 +103,8 @@ class LivePublisherTest {
             richVoice = richVoice,
             pngShots = pngShots,
             speakPlain = speakPlain ?: { text, _ -> spoken.add(text); 777L },
+            speakImportant = speakImportant ?: { text, _ -> spoken.add(text); 888L },
+            speakImportantPlain = speakImportantPlain ?: { text, _ -> spoken.add(text); 888L },
             resolveTitle = resolveTitle,
             onSeal = onSeal,
         )
@@ -879,6 +884,53 @@ class LivePublisherTest {
         val opens = spoken.filter { "▶️" in it }
         assertEquals(1, opens.size, "two plain one-liners coalesce into ONE send: $spoken")
         assertTrue("Bash" in opens.single() && "Read" in opens.single(), "both ride the same send")
+        Unit
+    }
+
+    @Test
+    fun theSealAnswerRidesTheImportantThroatNotTheFeedLane(): Unit = runTest {
+        // THE OWNER'S PARTITION (2/12): the render chat gets the feed; the
+        // record and the ANSWER ride the commands lane where questions,
+        // notifications and management live — important words never drown.
+        val taskId = "task-9"
+        val hub = LiveHub()
+        hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 1_050, "content" to JsonPrimitive("arranco")), nowMs = 1_050)
+        val wire = Wire()
+        val noise = mutableListOf<String>()
+        val important = mutableListOf<String>()
+        val publisher = publisher(
+            wire,
+            hub,
+            toolBox = { "BOX(${it.name})" },
+            finalTurn = { voiceOf("LA RESPUESTA FINAL") },
+            speakPlain = { text, _ -> noise.add(text); 777L },
+            speakImportant = { text, _ -> important.add(text); 888L },
+            speakImportantPlain = { text, _ -> important.add(text); 888L },
+        )
+        publisher.tick() // the birth
+        // a tool close: the feed speaks on the RENDER throat
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 1_500, "status" to JsonPrimitive("pending"),
+                "toolId" to JsonPrimitive("t1"), "toolName" to JsonPrimitive("Bash"),
+                "input" to buildJsonObject { put("command", "git status") },
+            ),
+            nowMs = 1_500,
+        )
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 1_600, "status" to JsonPrimitive("completed"),
+                "toolId" to JsonPrimitive("t1"), "content" to JsonPrimitive("on branch master"),
+            ),
+            nowMs = 1_600,
+        )
+        publisher.tick()
+        hub.apply(frame(taskId, "task_complete", at = 9_999, "stopReason" to JsonPrimitive("end_turn")), nowMs = 9_999)
+        publisher.tick() // the seal
+        assertTrue(noise.any { "⚡ <b>Nushell</b>" in it }, "the feed close rides the render lane: $noise")
+        assertTrue(important.any { "LA RESPUESTA FINAL" in it }, "the answer rides the IMPORTANT throat: $important")
+        assertTrue(noise.none { "LA RESPUESTA FINAL" in it }, "the answer never drowns in the render lane: $noise")
         Unit
     }
 

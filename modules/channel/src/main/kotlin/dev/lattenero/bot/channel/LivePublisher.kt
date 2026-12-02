@@ -545,6 +545,15 @@ class LivePublisher(
      */
     private val speakPlain: suspend (text: String, markup: JsonObject?) -> Long? = speak,
     /**
+     * THE IMPORTANT THROAT (2/12, the owner's partition): the seal's record,
+     * digest and answer are the turn's IMPORTANT words — they ride the
+     * commands lane, so the chat with questions, notifications and
+     * management never drowns in render spam. Defaults to [speak] (one
+     * throat: the pre-firehose behavior, byte for byte).
+     */
+    private val speakImportant: suspend (text: String, markup: JsonObject?) -> Long? = speak,
+    private val speakImportantPlain: suspend (text: String, markup: JsonObject?) -> Long? = speakPlain,
+    /**
      * The per-tool CLOSE renderer (injected — the daemon passes the
      * SPECTATOR's ToolBox, the same renderer the final transcript uses):
      * the feed's tool-close message's real content. A blank render (or
@@ -1163,7 +1172,9 @@ class LivePublisher(
         } else {
             telegram.delete(cfg, mid)
             speakFeed(feed, state)
-            speak(LiveTurn.sealText(state, now), null)
+            // the RECORD is important: it rides the commands lane with the
+            // answer, never the render chat (2/12)
+            speakImportant(LiveTurn.sealText(state, now), null)
         }
         val voice = finalTurn(state.taskId)?.takeIf { it.segments.isNotEmpty() }
             ?: TurnDigest.ofFold(state).takeIf { it.segments.isNotEmpty() }
@@ -1188,8 +1199,8 @@ class LivePublisher(
                 // NO 📸 door here (the owner, 25/11): a digest is the turn's
                 // prose, and the button never belonged on it.
                 val markup = if (index == pages.lastIndex) Keyboards.feedbackRow(state.taskId) else null
-                val sent = if (richVoice) speakPlain(TurnDigest.htmlOf(page), markup) else null
-                if (sent == null) speak(PyText.esc(TurnDigest.pageText(page)), markup)
+                val sent = if (richVoice) speakImportantPlain(TurnDigest.htmlOf(page), markup) else null
+                if (sent == null) speakImportant(PyText.esc(TurnDigest.pageText(page)), markup)
             }
         }
         val answer = voice?.conclusion

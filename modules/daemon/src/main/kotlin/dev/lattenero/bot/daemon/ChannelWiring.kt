@@ -85,6 +85,7 @@ import dev.lattenero.bot.daemon.send.DaemonSend
 import dev.lattenero.bot.daemon.send.LaneFiles
 import dev.lattenero.bot.daemon.send.SendKnob
 import dev.lattenero.bot.daemon.send.SendLanes
+import dev.lattenero.bot.daemon.send.SendLeg
 import dev.lattenero.bot.daemon.shadow.TimeIso
 import dev.lattenero.bot.daemon.spectator.ToolBox
 import dev.lattenero.bot.transport.Cooldown
@@ -470,42 +471,49 @@ internal fun wireChannel(
         commandsTelegram?.sendRichHtml(TgConfig.load(remote), html, loud, markup)
     }
 
-    // the RENDER lane's speak: the live view's final answer/boxes ride the
+    // ONE 'say' shape per lane (2/12): the render and the important throats
+    // differ in the LEG, never in the decision's built fields.
+    suspend fun sayOn(
+        leg: SendLeg,
+        watcher: String,
+        text: String,
+        loud: Boolean,
+        markup: JsonObject?,
+        rich: Boolean = true,
+    ): Long? {
+        val now = System.currentTimeMillis() / 1000.0
+        return leg.deliverMarkup(
+            ShadowDecision(ts = now, tsIso = TimeIso.format(now), watcher = watcher, decision = "say", text = text),
+            loud,
+            markup,
+            rich,
+        )
+    }
+
+    // the RENDER lane's speak: the live view's card, feed and boxes ride the
     // firehose throat — render volume never touches the commands budget.
     // The message id comes back (the collapsed CoT blocks register it —
     // the tap's edit target); parked/null when the send didn't fly.
     val fireSpeak: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
-        val now = System.currentTimeMillis() / 1000.0
-        send.firehose.deliverMarkup(
-            ShadowDecision(
-                ts = now,
-                tsIso = TimeIso.format(now),
-                watcher = "channel-live",
-                decision = "say",
-                text = text,
-            ),
-            loud,
-            markup,
-        )
+        sayOn(send.firehose, "channel-live", text, loud, markup)
     }
 
     // THE CLASSIC RENDER LANE (the scroll law, 24/11): code-only bodies (the
     // tool boxes, the file viewer) ride sendMessage — the rich pre wraps
     // long lines, the classic pre scrolls. Same throat, same outbox.
     val fireSpeakPlain: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
-        val now = System.currentTimeMillis() / 1000.0
-        send.firehose.deliverMarkup(
-            ShadowDecision(
-                ts = now,
-                tsIso = TimeIso.format(now),
-                watcher = "channel-live",
-                decision = "say",
-                text = text,
-            ),
-            loud,
-            markup,
-            rich = false,
-        )
+        sayOn(send.firehose, "channel-live", text, loud, markup, rich = false)
+    }
+
+    // THE IMPORTANT THROAT (2/12, the owner's partition): the turn's record
+    // and ANSWER ride the commands lane — the chat with questions,
+    // notifications and management never drowns in render spam.
+    val mainSpeak: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
+        sayOn(send.leg, "channel", text, loud, markup)
+    }
+
+    val mainSpeakPlain: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
+        sayOn(send.leg, "channel", text, loud, markup, rich = false)
     }
 
     // the client's stream callback feeds the hub directly; the resync after a
@@ -1129,6 +1137,8 @@ internal fun wireChannel(
         onSeal = notifs?.onSeal ?: NotificationsWire.noSeal,
         richVoice = richVoice,
         speakPlain = { text, markup -> fireSpeakPlain(text, false, markup) },
+        speakImportant = { text, markup -> mainSpeak(text, false, markup) },
+        speakImportantPlain = { text, markup -> mainSpeakPlain(text, false, markup) },
         pngShots = pngShots,
         pngShotOf = { lane -> ToolBox.pngShot(lane) },
     )
@@ -1355,6 +1365,9 @@ private fun buildLiveView(
     richVoice: Boolean = true,
     /** The CLASSIC throat (24/11) — code boxes ride sendMessage so long lines scroll. */
     speakPlain: suspend (String, JsonObject?) -> Long? = { text, markup -> fireSpeak(text, false, markup) },
+    /** THE IMPORTANT THROAT (2/12): the seal's record/answer ride the commands lane. */
+    speakImportant: suspend (String, JsonObject?) -> Long? = { text, markup -> fireSpeak(text, false, markup) },
+    speakImportantPlain: suspend (String, JsonObject?) -> Long? = speakPlain,
     /** THE 📸 DOOR (25/11) — the registry the buttons' ids point at; null = off. */
     pngShots: PngShots? = null,
     /** THE 📸 RECIPE for the non-box closes — the spectator's ToolBox owns the material. */
@@ -1387,6 +1400,8 @@ private fun buildLiveView(
         },
         speak = { text, markup -> fireSpeak(text, false, markup) },
         speakPlain = speakPlain,
+        speakImportant = speakImportant,
+        speakImportantPlain = speakImportantPlain,
         // the transcript feed's per-tool CLOSE box: the spectator renderer
         // (the final transcript's own), status mark inside the head + the
         // VERBATIM output tail (the owner's «leer los commands de bash»)
