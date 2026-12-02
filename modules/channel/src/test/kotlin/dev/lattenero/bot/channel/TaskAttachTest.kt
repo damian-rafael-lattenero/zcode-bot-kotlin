@@ -90,6 +90,18 @@ class TaskAttachTest {
             orders.add(text to taskId)
             return orderAnswer
         }
+
+        /** The native hard steer's recorder — the ⚡ tap's new door. */
+        val hardSteers = mutableListOf<Pair<String, String>>()
+        var hardSteerAnswer: SteerAnswer = SteerAnswer.Delivered
+        var speaksHardSteer = false
+
+        override suspend fun hardSteer(taskId: String, text: String): SteerAnswer {
+            hardSteers.add(text to taskId)
+            return hardSteerAnswer
+        }
+
+        override fun supportsHardSteer(): Boolean = speaksHardSteer
     }
 
     private class FakeHistory(private val rows: List<TaskRow>) : TasksHistory {
@@ -711,6 +723,85 @@ class TaskAttachTest {
         val ack = bc.onCallback("odp:1", 11L, OWNER)!!
         assertTrue("I cut" in ack.text, "got: $ack")
         assertTrue("NOW" in ack.text, ack.text)
+        assertEquals(listOf("cut and read this" to "sess_subagent_agent_x"), ops.orders)
+    }
+
+    @Test
+    fun aHardPushHardSteersTheBusyChildAndNeverCutsIt(): Unit = runBlocking {
+        // the fork speaks the native interrupt: the ⚡ tap delivers the text
+        // INTO the running child's turn (the current step is cut) and no Stop
+        // is issued — a long tool no longer holds the message hostage
+        val ops = FakeOps(boundStatus).apply {
+            answers["activeTaskIds"] = """[]"""
+            speaksHardSteer = true
+        }
+        val history = FakeHistory(rows).apply {
+            runningSubs = listOf("sess_subagent_agent_x")
+            runningTitled = listOf(RunningSubagent("sess_subagent_agent_x", "helper", lastMs = 1_000_000L))
+        }
+        val hub = LiveHub()
+        val bc = BotCommands(
+            ops = ops,
+            hub = hub,
+            daemonReset = { "fake ladder" },
+            ownerUserId = { OWNER },
+            clock = { 1_000_000L },
+            history = history,
+            defaultWorkspacePath = "/Users/damian/.zcode/workspace/default",
+        )
+        hub.apply(
+            streamEvent(
+                "task-02",
+                """{"type":"tool_call","toolId":"$laneId","toolName":"Task","subagentAgentId":"agent_x"}""",
+                1,
+            ),
+            1_000_000L,
+        )
+        bc.onCallback("so:$laneTail", 9L, OWNER)
+        val question = bc.handle("cut and read this", 10L)
+        assertTrue("Push" in (question?.text ?: ""), "got: $question")
+        val ack = bc.onCallback("odp:1", 11L, OWNER)
+        assertTrue("Hard steer" in (ack?.text ?: ""), "got: $ack")
+        assertEquals(listOf("cut and read this" to "sess_subagent_agent_x"), ops.hardSteers)
+        assertTrue(ops.orders.isEmpty(), "the native steer replaced the stop+order door")
+    }
+
+    @Test
+    fun aRefusedHardSteerCutsTheChildAndDeliversTheOrder(): Unit = runBlocking {
+        // the honest fallback: the host advertised the cap but refused the
+        // frame — the historical cut+order door flies instead
+        val ops = FakeOps(boundStatus).apply {
+            answers["activeTaskIds"] = """[]"""
+            answers["stop"] = """{"stopped":true}"""
+            speaksHardSteer = true
+            hardSteerAnswer = SteerAnswer.Failed("internal", "no target")
+        }
+        val history = FakeHistory(rows).apply {
+            runningSubs = listOf("sess_subagent_agent_x")
+            runningTitled = listOf(RunningSubagent("sess_subagent_agent_x", "helper", lastMs = 1_000_000L))
+        }
+        val hub = LiveHub()
+        val bc = BotCommands(
+            ops = ops,
+            hub = hub,
+            daemonReset = { "fake ladder" },
+            ownerUserId = { OWNER },
+            clock = { 1_000_000L },
+            history = history,
+            defaultWorkspacePath = "/Users/damian/.zcode/workspace/default",
+        )
+        hub.apply(
+            streamEvent(
+                "task-02",
+                """{"type":"tool_call","toolId":"$laneId","toolName":"Task","subagentAgentId":"agent_x"}""",
+                1,
+            ),
+            1_000_000L,
+        )
+        bc.onCallback("so:$laneTail", 9L, OWNER)
+        bc.handle("cut and read this", 10L)
+        val ack = bc.onCallback("odp:1", 11L, OWNER)
+        assertTrue("I cut" in (ack?.text ?: ""), "got: $ack")
         assertEquals(listOf("cut and read this" to "sess_subagent_agent_x"), ops.orders)
     }
 

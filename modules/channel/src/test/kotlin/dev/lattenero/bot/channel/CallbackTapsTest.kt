@@ -7,6 +7,7 @@ import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** The bot's configured owner — the taps the suite sends come from him. */
@@ -66,6 +67,18 @@ class CallbackTapsTest {
             steered.add(taskId to text)
             return steerAnswer
         }
+
+        /** The native hard steer's recorder — a ⚡ tap must land HERE, not on steer/stop. */
+        val hardSteered = mutableListOf<Pair<String, String>>()
+        var hardSteerAnswer: SteerAnswer = SteerAnswer.Delivered
+        var speaksHardSteer = false
+
+        override suspend fun hardSteer(taskId: String, text: String): SteerAnswer {
+            hardSteered.add(taskId to text)
+            return hardSteerAnswer
+        }
+
+        override fun supportsHardSteer(): Boolean = speaksHardSteer
 
         override suspend fun subscribe(taskId: String, workspacePath: String) {}
     }
@@ -182,6 +195,113 @@ class CallbackTapsTest {
         val reply = commands(o).onCallback("intr:task-77", 2L, OWNER)!!
         assertTrue("⚠️ Could not interrupt (internal)" in reply.text, reply.text)
         assertTrue("/stop go is the hard door" in reply.text)
+    }
+
+    @Test
+    fun theHardPushTapHardSteersTheParkedText(): Unit = runBlocking {
+        // the native interrupt: the parked text leaves the F17 queue and rides
+        // the steer frame with requestedDelivery=interrupt — no Stop at all,
+        // so a running tool no longer delays it
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            speaksHardSteer = true
+        }
+        o.enqueueInbound("try redis", "tg-3", 1_000L)
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77:3", 1L, OWNER))
+        assertTrue("Hard steer" in reply.text, reply.text)
+        assertEquals(listOf("task-77" to "try redis"), o.hardSteered, "the ⚡ tap IS the interrupt delivery")
+        assertTrue(o.queue.isEmpty(), "the text LEFT the queue — the fork holds it now")
+        assertTrue(o.queries.isEmpty(), "the native hard steer never stops the turn")
+    }
+
+    @Test
+    fun aRejectedHardSteerPutsTheTextBackAndCutsTheTurn(): Unit = runBlocking {
+        // the honest fallback: the fork refused the hard steer — the text goes
+        // back to the queue and the historical door cuts the turn instead
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            answers["stop"] = """{"stopped":["task-77"]}"""
+            speaksHardSteer = true
+            hardSteerAnswer = SteerAnswer.Failed("internal", "no target")
+        }
+        o.enqueueInbound("try redis", "tg-3", 1_000L)
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77:3", 2L, OWNER))
+        assertTrue("hard steer was refused (internal)" in reply.text, reply.text)
+        assertEquals(1, o.queue.size, "the tap never loses the text")
+        assertEquals(listOf<ChannelQuery>(ChannelQuery.Stop("task-77")), o.queries)
+    }
+
+    @Test
+    fun anOldHostWithoutTheCapFallsBackToTheStopAndKeepsTheTextQueued(): Unit = runBlocking {
+        // no «steer:interrupt» cap: the field is NEVER sent (an old host would
+        // guide silently) — the stop+drain door stays in charge
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            answers["stop"] = """{"stopped":["task-77"]}"""
+        }
+        o.enqueueInbound("try redis", "tg-3", 1_000L)
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77:3", 3L, OWNER))
+        assertTrue("no native hard steer" in reply.text, reply.text)
+        assertTrue(o.hardSteered.isEmpty(), "an un-advertised field never rides the wire")
+        assertEquals(1, o.queue.size, "the text stayed queued for the turn-end drain")
+        assertEquals(listOf<ChannelQuery>(ChannelQuery.Stop("task-77")), o.queries)
+    }
+
+    @Test
+    fun aGoneParkedTextIsHonestAndNothingFlies(): Unit = runBlocking {
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            speaksHardSteer = true
+        }
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77:9", 4L, OWNER))
+        assertTrue("Gone" in reply.text, reply.text)
+        assertTrue(o.hardSteered.isEmpty(), "nothing to steer — the drain took the text first")
+        assertTrue(o.queries.isEmpty(), "the turn is not cut for a text that already fired")
+    }
+
+    @Test
+    fun aDownChannelOnTheHardSteerPutsTheTextBack(): Unit = runBlocking {
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            speaksHardSteer = true
+            hardSteerAnswer = SteerAnswer.Unavailable
+        }
+        o.enqueueInbound("try redis", "tg-3", 1_000L)
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77:3", 5L, OWNER))
+        assertTrue("📡" in reply.text, reply.text)
+        assertTrue("went back to the queue" in reply.text, reply.text)
+        assertEquals(1, o.queue.size, "a tap never loses the text")
+    }
+
+    @Test
+    fun theOldCardShapeKeepsTheStopOnlyPush(): Unit = runBlocking {
+        // a card printed before the hard-steer law: `intr:<sid>` carries no
+        // parked id — nothing to steer, the Stop+drain stays
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            answers["stop"] = """{"stopped":["task-77"]}"""
+            speaksHardSteer = true
+        }
+        val reply = assertNotNull(commands(o).onCallback("intr:task-77", 6L, OWNER))
+        assertEquals("⚡ Interrupted — your message goes in now.", reply.text)
+        assertTrue(o.hardSteered.isEmpty(), "an old card carries no parked identity")
+        assertEquals(listOf<ChannelQuery>(ChannelQuery.Stop("task-77")), o.queries)
+    }
+
+    @Test
+    fun theQueueTapStaysTheSoftSteerEvenWhenHardIsAvailable(): Unit = runBlocking {
+        // ⏳ is the guide by contract: it waits for the tool boundary and NEVER
+        // cuts, even on a fork that speaks the native hard steer
+        val o = FakeOps().apply {
+            answers["botStatus"] = status
+            speaksHardSteer = true
+        }
+        o.enqueueInbound("try redis", "tg-3", 1_000L)
+        val reply = assertNotNull(commands(o).onCallback("qgo:task-77:3", 3L, OWNER))
+        assertTrue("Queued as a steer" in reply.text, reply.text)
+        assertEquals(listOf("task-77" to "try redis"), o.steered, "the tap IS the guide frame")
+        assertTrue(o.hardSteered.isEmpty(), "⏳ must never cut the step")
+        assertTrue(o.queue.isEmpty(), "the text LEFT the queue — the fork holds it now")
     }
 
     @Test

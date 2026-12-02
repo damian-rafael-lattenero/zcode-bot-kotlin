@@ -56,7 +56,8 @@ internal fun dispatchLanes(turn: TurnLive?): List<ToolLive> =
  * still refuses when a future path bypasses dispatch (the /deploy
  * precedent, applied to every tap that spends something un-spendable):
  *
- * - `intr:` — ⚡ kills the busy turn mid-flight;
+ * - `intr:` — ⚡ hard-steers the parked text into the busy turn (an old
+ *   fork falls back to cutting the turn);
  * - `odp:` — ⚡ pushes by INTERRUPTING the busy child;
  * - `sst:` — ⏹️ stops a subagent's generation;
  * - `nuc:` — ☢️ stops every run, kills every CLI, restarts app and bot;
@@ -115,6 +116,25 @@ interface ChannelOps {
      * command tells the truth and nothing else.
      */
     suspend fun steer(taskId: String, text: String): SteerAnswer = SteerAnswer.Unavailable
+
+    /**
+     * HARD STEER (the fork's native interrupt): the same `steer` frame
+     * carrying `requestedDelivery=interrupt` — the text goes IN and the
+     * current model step is cut (mid-tool: at the batch boundary), so a
+     * turn inside a long command reads it NOW. Default UNAVAILABLE: a hard
+     * steer never silently degrades to a guide — the caller asks
+     * [supportsHardSteer] first and falls back to its own stop door.
+     */
+    suspend fun hardSteer(taskId: String, text: String): SteerAnswer = SteerAnswer.Unavailable
+
+    /**
+     * Whether the live server announced the native hard steer
+     * ([ChannelSpec.CAP_STEER_INTERRUPT]). Default false: an un-advertised
+     * field is never sent — an old host ignores it and would deliver a
+     * GUIDE while the tap claims a cut (the honest stop+drain fallback
+     * stays in charge).
+     */
+    fun supportsHardSteer(): Boolean = false
 
     /**
      * THE OWNER'S ANSWER to a question (the fork's respond frame —
@@ -379,9 +399,11 @@ class BotCommands(
      * selects ANY task and reads its stream from that moment, even
      * mid-turn, even while another task owns the conversation). The F17
      * pair is the owner's push-or-enqueue («que me pregunte interrumpir o
-     * queue» [translated]): ⚡ stops the busy turn (the queued text then fires on its
-     * own), ⏳ IS ZCode's enqueue — a soft steer into the running turn
-     * (queueSteer); no tap and the natural wait stands. The tap's toast
+     * queue» [translated]): ⚡ hard-steers the parked text into the busy
+     * turn with the fork's native interrupt (an old fork falls back to
+     * cutting the turn, the queued text then firing on its own), ⏳ IS
+     * ZCode's enqueue — a soft steer into the running turn (queueSteer);
+     * no tap and the natural wait stands. The tap's toast
      * (answerCallbackQuery) is the wiring's effect, not ours.
      *
      * THE SECOND LOCK ([fromId], U9's defense-in-depth): every
@@ -1250,20 +1272,74 @@ class BotCommands(
     }
 
     /**
-     * ⚡ — the text is already in the F17 queue: stopping the turn IS the
-     * push (task_complete's drain fires it immediately after). /stop go
-     * stays the hard-all fallback when a single stop cannot land.
+     * ⚡ — the HARD push. New cards carry the parked text's identity
+     * (`intr:<sid>:<updateId>`): the text leaves the F17 queue and rides
+     * the steer frame with `requestedDelivery=interrupt` — the fork
+     * injects it AND cuts the current model step, so a turn inside a long
+     * command reads it NOW instead of at the tool's boundary. Honest
+     * fallbacks, never a silent guide: an old host (no «steer:interrupt»
+     * cap), a refused frame, or the OLD card shape (`intr:<sid>`, no
+     * parked id) use the historical door — stop the turn and let the drain
+     * fire the parked text. A text taken for a failed hard steer goes BACK
+     * to the queue first: a tap never loses it.
      */
-    private suspend fun interruptNow(sid: String, updateId: Long): BotReply {
-        logger.info { "callback ⚡ intr: stopping $sid — the parked text (update=$updateId) fires on turn end" }
-        return when (val answer = ops.query(ChannelQuery.Stop(sid))) {
-            is QueryAnswer.Ok -> BotReply("⚡ Interrupted — your message goes in now.")
-            is QueryAnswer.Unavailable -> BotReply(DEGRADED)
-            is QueryAnswer.Failed -> BotReply(
-                "⚠️ Could not interrupt (${answer.code}): ${PyText.esc(answer.message ?: "?")}" +
-                    " — /stop go is the hard door.",
+    @Suppress("ReturnCount") // old card, no cap, gone, delivered, refused, down — one exit each
+    private suspend fun interruptNow(arg: String, updateId: Long): BotReply {
+        val sid = arg.substringBefore(':')
+        val parkedId = arg.substringAfter(':', "")
+        if (parkedId.isEmpty()) {
+            logger.info { "callback ⚡ intr: stopping $sid (old card, no parked id) — the drain fires on turn end" }
+            return stopForPush(sid)
+        }
+        if (!ops.supportsHardSteer()) {
+            logger.info { "callback ⚡ intr: hard steer NOT announced — stop+drain fallback for $sid" }
+            return stopForPush(
+                sid,
+                note = "⚡ Interrupted — this fork has no native hard steer yet, so I cut the turn; " +
+                    "your message goes in as soon as it ends.",
             )
         }
+        val item = ops.queueTake("tg-$parkedId")
+            ?: return BotReply("🤷 Gone — the turn's drain took it (or it was discarded earlier).")
+        logger.info { "callback ⚡ intr: HARD steer ${item.text.length} chars to $sid (update=$updateId)" }
+        return when (val answer = ops.hardSteer(sid, item.text)) {
+            SteerAnswer.Delivered -> BotReply(
+                "⚡ Hard steer — your message went into the running turn NOW (the current step was cut; " +
+                    "if that turn had already ended, a normal one started with it).",
+            )
+
+            is SteerAnswer.Failed -> {
+                ops.enqueueInbound(item.text, item.messageId, item.receivedAt)
+                logger.warn { "callback ⚡ intr: hard steer to $sid refused (${answer.code}) — stop+drain fallback" }
+                stopForPush(
+                    sid,
+                    note = "⚠️ The hard steer was refused (${answer.code}): ${PyText.esc(answer.message ?: "?")}" +
+                        " — I cut the turn instead; your message goes in when it ends.",
+                )
+            }
+
+            SteerAnswer.Unavailable -> {
+                ops.enqueueInbound(item.text, item.messageId, item.receivedAt)
+                BotReply("$DEGRADED\n📬 The text went back to the queue.")
+            }
+        }
+    }
+
+    /**
+     * The historical ⚡ door: stop the turn — the F17 drain fires the
+     * parked text on turn end. [note] is the success line (the old card
+     * keeps its original wording).
+     */
+    private suspend fun stopForPush(
+        sid: String,
+        note: String = "⚡ Interrupted — your message goes in now.",
+    ): BotReply = when (val answer = ops.query(ChannelQuery.Stop(sid))) {
+        is QueryAnswer.Ok -> BotReply(note)
+        is QueryAnswer.Unavailable -> BotReply(DEGRADED)
+        is QueryAnswer.Failed -> BotReply(
+            "⚠️ Could not interrupt (${answer.code}): ${PyText.esc(answer.message ?: "?")}" +
+                " — /stop go is the hard door.",
+        )
     }
 
     /**
@@ -3559,21 +3635,49 @@ class BotCommands(
     /** The ⚡/⏳ question's words — the title rides escaped. */
     private fun askPushOrQueue(title: String): String =
         "🕹 «${PyText.esc(title)}» is working. How does the message get there?\n" +
-            "⚡ Push — I cut its turn and it reads it now.\n" +
+            "⚡ Push — I cut the current step and it reads it now.\n" +
             "⏳ Queue — it reads it when the turn ends."
 
-    /** The ⚡/⏳ tap: the pending delivery's ONE shot. */
-    @Suppress("ReturnCount") // expired, stale, the flight — one exit each
+    /**
+     * The ⚡/⏳ tap: the pending delivery's ONE shot. ⏳ is unchanged — the
+     * soft path (guide/delivery, the turn is never cut). ⚡ asks for the
+     * NATIVE hard steer when the host speaks it: the text goes in AND the
+     * current model step is cut (a child inside a long tool reads it NOW);
+     * a host without the cap, a refused frame or a down channel falls back
+     * to the historical door — cut the child, then deliver.
+     */
+    @Suppress("ReturnCount") // expired, stale, the hard steer, the fallback — one exit each
     private suspend fun resolvePending(push: Boolean): BotReply {
         val p = pendingDelivery ?: return BotReply("⌛ That question expired — send the message again.")
         pendingDelivery = null
         if (clock() - p.atMs > PENDING_DELIVERY_TTL_MS) {
             return BotReply("⌛ More than 5 minutes passed — send the message again.")
         }
-        val interrupted = push && interruptChild(p.sid)
+        if (!push) {
+            logger.info { "callback ⏳ ${if (p.steer) "STEER" else "ORDER"} to ${p.sid} (soft)" }
+            return if (p.steer) {
+                deliverSteer(p.sid, p.title, p.text, interrupted = false)
+            } else {
+                deliverOrder(p.sid, p.title, p.text, p.updateId, interrupted = false)
+            }
+        }
+        if (ops.supportsHardSteer()) {
+            logger.info { "callback ⚡ ${if (p.steer) "STEER" else "ORDER"} to ${p.sid} (hard steer)" }
+            when (val answer = ops.hardSteer(p.sid, p.text)) {
+                SteerAnswer.Delivered -> return BotReply(
+                    "⚡ Hard steer into «${PyText.esc(p.title)}» — it reads it NOW (the current step was cut).",
+                )
+
+                is SteerAnswer.Failed ->
+                    logger.warn { "callback ⚡ hard steer to ${p.sid} refused (${answer.code}) — cut+deliver fallback" }
+
+                SteerAnswer.Unavailable ->
+                    logger.warn { "callback ⚡ hard steer to ${p.sid} — channel down, cut+deliver fallback" }
+            }
+        }
+        val interrupted = interruptChild(p.sid)
         logger.info {
-            "callback ${if (push) "⚡" else "⏳"} ${if (p.steer) "STEER" else "ORDER"} to ${p.sid} " +
-                "(interrupted=$interrupted)"
+            "callback ⚡ ${if (p.steer) "STEER" else "ORDER"} to ${p.sid} (interrupted=$interrupted)"
         }
         return if (p.steer) {
             deliverSteer(p.sid, p.title, p.text, interrupted)

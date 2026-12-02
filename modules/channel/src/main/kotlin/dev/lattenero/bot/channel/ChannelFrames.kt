@@ -37,6 +37,16 @@ object ChannelSpec {
 
     /** The daemon's own inbound dedupe window (same doctrine as F2d's offset). */
     const val INBOUND_DEDUPE_TTL_MS = 2 * 60_000L
+
+    /**
+     * The hello capability of the NATIVE HARD STEER (the steer frame's
+     * `requestedDelivery: "interrupt"`): the fork injects the text AND cuts
+     * the current model step — mid-tool, at the batch boundary — so a turn
+     * inside a long command still reads it NOW. An old host ignores the
+     * field and delivers a GUIDE instead; the field is therefore sent ONLY
+     * when this cap was announced.
+     */
+    const val CAP_STEER_INTERRUPT = "steer:interrupt"
 }
 
 /** One query of the channel (the service ops table, §3.4) — data in, JSON out. */
@@ -204,6 +214,18 @@ data class InboundAttachment(
     val localPath: String? = null,
 )
 
+/**
+ * The steer's delivery wish — the fork's own v4 vocabulary
+ * (`requestedDelivery`). [GUIDE] is the historical soft steer: the text is
+ * injected at the next tool boundary and the turn is never cut. [INTERRUPT]
+ * is the NATIVE HARD STEER: the text goes in AND the current model step is
+ * cut (mid-tool: at the batch boundary), the SAME turn continuing with it.
+ */
+enum class SteerDelivery(val wire: String) {
+    GUIDE("guide"),
+    INTERRUPT("interrupt"),
+}
+
 /** What the daemon sends. The hello carries the token — [describe] keeps it out of every log. */
 sealed interface ClientFrame {
     data class Hello(val token: String, val clientId: String = ChannelSpec.CLIENT_ID) : ClientFrame
@@ -233,13 +255,23 @@ sealed interface ClientFrame {
     data class Unsubscribe(val id: String, val taskId: String) : ClientFrame
 
     /**
-     * STEER (additive, 30/10): redirect the turn IN FLIGHT — the text enters
-     * the CLI with delivery «guide» (v4 sendText requestedDelivery=guide) and
-     * the admission injects it INSIDE the live turn (turn.steerQueued →
-     * turn.steerDrained at the next tool boundary). The server
+     * STEER (additive, 30/10): redirect the turn IN FLIGHT. The default
+     * delivery is «guide» (v4 sendText requestedDelivery=guide): the
+     * admission injects the text INSIDE the live turn (turn.steerQueued →
+     * turn.steerDrained at the next tool boundary), so a child inside a
+     * long command waits for it. [requestedDelivery] = [SteerDelivery.INTERRUPT]
+     * is the native hard steer (fork cap «steer:interrupt»): the text goes
+     * in AND the current model step is cut, the SAME turn continuing with
+     * it — the field travels ONLY when the cap was announced, because an
+     * old host ignores it and would silently answer with a guide. The server
      * answers with the SAME ack as the inbound (inbound_result / error).
      */
-    data class Steer(val id: String, val taskId: String, val text: String) : ClientFrame
+    data class Steer(
+        val id: String,
+        val taskId: String,
+        val text: String,
+        val requestedDelivery: SteerDelivery = SteerDelivery.GUIDE,
+    ) : ClientFrame
 
     /**
      * THE OWNER'S ANSWER to a pending question (the closed loop, the
@@ -304,6 +336,11 @@ fun encodeClient(frame: ClientFrame): String = when (frame) {
         put("id", frame.id)
         put("taskId", frame.taskId)
         put("text", frame.text)
+        // additive: the GUIDE frame keeps its historical byte shape; the
+        // hard steer is sent only under the «steer:interrupt» cap
+        if (frame.requestedDelivery != SteerDelivery.GUIDE) {
+            put("requestedDelivery", frame.requestedDelivery.wire)
+        }
     }
 
     is ClientFrame.Respond -> buildJsonObject {
@@ -637,7 +674,9 @@ fun describe(frame: ClientFrame): String = when (frame) {
         (if (frame.bindTaskId != null) ", bind=${frame.bindTaskId}" else "") + ")"
     is ClientFrame.Subscribe -> "subscribe(id=${frame.id}, taskId=${frame.taskId})"
     is ClientFrame.Unsubscribe -> "unsubscribe(id=${frame.id}, taskId=${frame.taskId})"
-    is ClientFrame.Steer -> "steer(id=${frame.id}, taskId=${frame.taskId}, ${frame.text.length} chars)"
+    is ClientFrame.Steer -> "steer(id=${frame.id}, taskId=${frame.taskId}, ${frame.text.length} chars" +
+        (if (frame.requestedDelivery == SteerDelivery.GUIDE) "" else ", delivery=${frame.requestedDelivery.wire}") +
+        ")"
     is ClientFrame.Respond ->
         "respond(id=${frame.id}, taskId=${frame.taskId}, kind=${frame.kind}, request=${frame.requestId})"
     is ClientFrame.Query -> "query(id=${frame.id}, kind=${queryKind(frame.query)})"

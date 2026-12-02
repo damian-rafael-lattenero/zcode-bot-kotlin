@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -92,6 +93,37 @@ class SteerTest {
         assertEquals("t7", json["id"]!!.jsonPrimitive.content)
         assertEquals("task-77", json["taskId"]!!.jsonPrimitive.content)
         assertEquals("usá redis", json["text"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun theHardSteerFrameCarriesRequestedDeliveryInterrupt() {
+        // the fork's native hard steer: the additive field names the delivery
+        // (v4 sendText requestedDelivery=interrupt) — the text goes in AND the
+        // current model step is cut, the SAME turn continuing with it
+        val line = encodeClient(ClientFrame.Steer("t8", "task-77", "cortá y leé", SteerDelivery.INTERRUPT))
+        val json = Json.parseToJsonElement(line).jsonObject
+        assertEquals("steer", json["type"]?.jsonPrimitive?.content)
+        assertEquals("t8", json["id"]?.jsonPrimitive?.content)
+        assertEquals("task-77", json["taskId"]?.jsonPrimitive?.content)
+        val delivery = assertNotNull(json["requestedDelivery"], "the hard steer must carry requestedDelivery")
+        assertEquals("interrupt", delivery.jsonPrimitive.content)
+        assertEquals("cortá y leé", json["text"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun theSoftSteerFrameKeepsItsHistoricalByteShape() {
+        // GUIDE is the default: the additive field never rides it, so an old
+        // host sees exactly the frame it always saw
+        val json = Json.parseToJsonElement(encodeClient(ClientFrame.Steer("t7", "task-77", "usá redis"))).jsonObject
+        assertTrue("requestedDelivery" !in json, "the guide frame must not grow the field")
+    }
+
+    @Test
+    fun hardSteerDescribeNamesTheDeliveryAndKeepsTheTextOutOfLogs() {
+        val d = describe(ClientFrame.Steer("t1", "task-77", "una orden larga del dueño", SteerDelivery.INTERRUPT))
+        assertTrue("delivery=interrupt" in d, d)
+        assertTrue("una orden" !in d)
+        assertTrue("chars" in d)
     }
 
     @Test

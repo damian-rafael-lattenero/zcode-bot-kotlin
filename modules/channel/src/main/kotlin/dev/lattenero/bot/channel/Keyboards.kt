@@ -371,20 +371,22 @@ object Keyboards {
     /**
      * The F17 question (the owner's words, 30/10: «it must ask me
      * interrupt or queue» [translated]) — the parked text is ALREADY in the queue:
-     * ⚡ stops the turn (the drain then fires the text by itself), ⏳ IS
-     * ZCode's enqueue (the owner's 18/11 law): a soft steer — the text
-     * rides the steer frame INTO the running turn and is injected at the
-     * next tool boundary (the current execution's end), never a command
-     * waiting for the whole turn. The ⏳ data carries the parked text's
-     * identity (sid + updateId — the queue's own key) so the tap steers
-     * THAT text and not a stranger's. The question is an OFFER, never a
-     * gate: no tap and the drain still fires it at turn end.
+     * ⚡ hard-steers THAT text into the running turn with the fork's native
+     * interrupt (the current step is cut; an old fork falls back to cutting
+     * the turn, the drain then fires the text by itself), ⏳ IS ZCode's
+     * enqueue (the owner's 18/11 law): a soft steer — the text rides the
+     * steer frame INTO the running turn and is injected at the next tool
+     * boundary (the current execution's end), never a command waiting for
+     * the whole turn. BOTH taps carry the parked text's identity (sid +
+     * updateId — the queue's own key) so a tap addresses THAT text and not
+     * a stranger's. The question is an OFFER, never a gate: no tap and the
+     * drain still fires it at turn end.
      */
     fun interruptQuestion(sid: String, updateId: Long): JsonObject = buildJsonObject {
         putJsonArray("inline_keyboard") {
             add(
                 buildJsonArray {
-                    add(button("⚡ Push and interrupt", "intr:$sid"))
+                    add(button("⚡ Push and interrupt", "intr:$sid:$updateId"))
                     add(button("⏳ Queue (soft steer)", "qgo:$sid:$updateId"))
                 },
             )

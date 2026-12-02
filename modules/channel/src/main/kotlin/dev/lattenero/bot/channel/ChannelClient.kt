@@ -402,18 +402,29 @@ class ChannelClient(
      * task is gone). The ack says NOTHING about the turn's fate — an idle
      * conversation admits the guide as a fresh turn (the CLI's own
      * admission); the caller renders that honestly from its own facts.
+     * [delivery] is the fork's `requestedDelivery`: [SteerDelivery.GUIDE]
+     * (the default, injected at the next tool boundary) or
+     * [SteerDelivery.INTERRUPT] (the native hard steer — the text goes in
+     * AND the current model step is cut); the interrupt value is sent ONLY
+     * when the host announced [ChannelSpec.CAP_STEER_INTERRUPT].
      */
     @Suppress("TooGenericExceptionCaught", "SwallowedException") // best-effort for its caller, never for the daemon
-    suspend fun steer(taskId: String, text: String, timeout: Duration = ACK_TIMEOUT): SteerAnswer {
+    suspend fun steer(
+        taskId: String,
+        text: String,
+        delivery: SteerDelivery = SteerDelivery.GUIDE,
+        timeout: Duration = ACK_TIMEOUT,
+    ): SteerAnswer {
         val live = session ?: return SteerAnswer.Unavailable
         val id = "t${ids.incrementAndGet()}"
         return try {
-            when (val frame = live.request(ClientFrame.Steer(id, taskId, text), id, timeout)) {
+            val frame = ClientFrame.Steer(id, taskId, text, delivery)
+            when (val answer = live.request(frame, id, timeout)) {
                 is ServerFrame.InboundResult -> SteerAnswer.Delivered
 
-                is ServerFrame.ChannelError -> SteerAnswer.Failed(frame.code, frame.message)
+                is ServerFrame.ChannelError -> SteerAnswer.Failed(answer.code, answer.message)
 
-                else -> SteerAnswer.Failed("internal", "steer answered ${frame::class.simpleName}")
+                else -> SteerAnswer.Failed("internal", "steer answered ${answer::class.simpleName}")
             }
         } catch (e: ChannelDown) {
             SteerAnswer.Unavailable
