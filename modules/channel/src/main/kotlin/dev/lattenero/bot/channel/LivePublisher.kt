@@ -913,7 +913,10 @@ class LivePublisher(
         val writes = cardWrites.current
         val eventChanged = state.lastEventAtMs != writes.lastRenderedEventAtMs
         val sinceEdit = writes.lastEditAtMs?.let { now - it } ?: Long.MAX_VALUE
-        if (!eventChanged && sinceEdit < CARD_CLOCK_HEARTBEAT_MS) return
+        // a REAL frame edits at most every [CARD_MIN_EDIT_GAP_MS]; the clock
+        // alone waits the heartbeat (2/12: 20 edits/min ate the whole budget)
+        val due = if (eventChanged) sinceEdit >= CARD_MIN_EDIT_GAP_MS else sinceEdit >= CARD_CLOCK_HEARTBEAT_MS
+        if (!due) return
         if (telegram.throttled()) return
         val text = LiveTurn.render(state, now, channelAlive(), verbs, giftsForCard(now))
         if (text == lastText) return // nothing visible changed: the card stays
@@ -1483,6 +1486,12 @@ class LivePublisher(
          * even with nothing to say.
          */
         const val RECLAIM_SPACING_MS = 60_000L
+
+        /**
+         * The card's real-frame floor (2/12): 6 s leaves the rest of the
+         * chat's budget to the feed — the 3 s tick alone was 20 edits/min.
+         */
+        const val CARD_MIN_EDIT_GAP_MS = 6_000L
 
         /**
          * The card's clock heartbeat (2/12): with no real frame, the elapsed

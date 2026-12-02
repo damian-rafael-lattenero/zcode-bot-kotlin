@@ -185,7 +185,7 @@ class LivePublisherTest {
         // the awaited turn arrives: the card speaks its REAL phase
         hub.apply(frame(child, "task_run_started", at = now, "startedAt" to JsonPrimitive(now.toLong())), nowMs = now)
         hub.apply(frame(child, "agent_thought_chunk", at = now + 100, "content" to JsonPrimitive("p".repeat(2500))), nowMs = now + 100)
-        now += 3_000L
+        now += 7_000L // past the card's 6 s real-frame floor
         publisher.tick()
         // the card's update may ride the EDIT leg (the 5/11 reclaim window)
         val live = wire.bodies.last { it.second in setOf("sendMessage", "editMessageText") }.first
@@ -380,6 +380,7 @@ class LivePublisherTest {
         assertEquals(afterBirth, wire.bodies.size, "the seconds alone move nothing — they are not an event")
         // a REAL frame: one edit in place, no delete, no new message
         hub.apply(frame(taskId, "agent_thought_chunk", at = 1_100, "content" to JsonPrimitive("más")), nowMs = 1_100)
+        now += 2_000L // past the card's 6 s real-frame floor
         publisher.tick()
         assertEquals(
             listOf("editMessageText"),

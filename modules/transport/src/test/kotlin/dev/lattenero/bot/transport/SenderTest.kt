@@ -343,6 +343,34 @@ class SenderTest {
     }
 
     @Test
+    fun aSpentBudgetParksWithoutFailingTheBreaker(): Unit = runTest {
+        // 2/12: a budget denial used to travel through the breaker — five
+        // denials OPENED it, so every render parked long after the window
+        // had room again. The pre-check keeps the local wall out of it.
+        behavior = { respond("""{"result": {"message_id": 1}}""") }
+        val api = TgApi(
+            { cfg },
+            engineFactory = mockEngineFactory { req ->
+                requests.add(req)
+                behavior(requests.size)
+            },
+            writes = WriteBudget(capacity = 1, windowMs = 60_000L),
+        )
+        val s = Sender(
+            api,
+            Cooldown(readFile = { cooldownFile }, writeFile = { cooldownFile }),
+            Outbox(outboxFile),
+            LastPh({ lastPhFile }),
+            TgBreaker(timeSource = clock),
+        )
+        assertIs<SendResult.Sent>(s.send(cfg, "one"))
+        assertIs<SendResult.Parked>(s.send(cfg, "two"))
+        assertEquals(1, requests.size, "the spent budget never reached the wire")
+        assertEquals("CLOSED", s.breakerState, "a local wall is not Telegram failing")
+        Unit
+    }
+
+    @Test
     fun outboxFlushHaltsWhileTheCooldownWindowIsOpen(): Unit = runTest {
         // 2/12: the drain used to walk the whole pile inside an open window —
         // a park log and a file rewrite per item, every flush (2,467 in one

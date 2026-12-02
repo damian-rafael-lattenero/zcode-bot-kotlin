@@ -7,6 +7,7 @@ import dev.lattenero.bot.transport.Outbox
 import dev.lattenero.bot.transport.Sender
 import dev.lattenero.bot.transport.TgApi
 import dev.lattenero.bot.transport.TgConfig
+import dev.lattenero.bot.transport.WriteBudget
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 
@@ -157,7 +158,10 @@ private fun splitLanes(
     mainOutbox: Outbox,
     mainCooldown: Cooldown,
 ): SendLanes {
-    val fireApi = TgApi({ TgConfig.load(remote()).firehose })
+    // THE RENDER LANE'S OWN WINDOW (2/12): the boot re-attach legitimately
+    // bursts (card + the feed's closes); the default 20/min starved it and
+    // every render parked. Its own bot, its own budget — 30 leaves room.
+    val fireApi = TgApi({ TgConfig.load(remote()).firehose }, writes = WriteBudget(capacity = 30))
     val fireCooldown = cooldownOf(pythonState, LaneFiles.FIRE_COOLDOWN)
     val fireOutbox = Outbox(File(pythonState, LaneFiles.FIRE_OUTBOX))
     val fireSender = Sender(

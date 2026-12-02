@@ -85,6 +85,9 @@ class TgApi(
         return Json.parseToJsonElement(body)
     }
 
+    /** The Sender's pre-check (2/12): a spent budget parks without failing the breaker. */
+    suspend fun writeBudgetHasRoom(): Boolean = writes.hasRoom()
+
     /**
      * ATTACHMENTS IN (30/10): the Bot API's own download leg — getFile
      * names the file, then a GET on file/bot<token>/<file_path> brings the

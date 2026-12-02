@@ -77,6 +77,10 @@ class Sender(
             if (aOutbox) outbox.put(text, notify)
             return SendResult.Parked
         }
+        // THE BUDGET IS A LOCAL WALL (2/12): pre-check it OUTSIDE the breaker.
+        // A spent window parks here; inside, five denials opened the breaker
+        // and every render parked even after the budget had room again.
+        if (!api.writeBudgetHasRoom()) return park(aOutbox, text, notify)
         // ONE composition path: the dry-run knob logs this exact object and
         // this call posts it — they cannot diverge by construction
         val params = SendRequest.compose(cfg, text, loud, markup)

@@ -35,6 +35,18 @@ class WriteBudget(
         true
     }
 
+    /**
+     * A READ-ONLY peek: would the next write be admitted right now? The
+     * Sender pre-checks with it so a spent budget parks WITHOUT failing the
+     * breaker (2/12: a local wall is not Telegram failing, and five denials
+     * inside the breaker opened it — every render parked).
+     */
+    suspend fun hasRoom(): Boolean = mutex.withLock {
+        val now = clock()
+        while (stamps.isNotEmpty() && now - stamps.first() >= windowMs) stamps.removeFirst()
+        stamps.size < capacity
+    }
+
     companion object {
         /**
          * 20 writes per minute. Telegram's per-chat sustained line is
