@@ -258,6 +258,18 @@ fun main(args: Array<String>) {
                 onHeartbeat = { touch(File(stateDir, HB_POLLER)) },
             )
             ?.startIn(this)
+        // THE RENDER BOT'S OWN INTAKE (2/12): a callback_query belongs to the
+        // bot that SENT the message — the firehose's buttons (📸, CoT, boxes,
+        // card lanes) need their own getUpdates. Callback-only, bot-bound
+        // offset, null without the split.
+        val firePollerHandle = stack.firePoller
+            ?.asProcess(
+                config = {
+                    dev.lattenero.bot.transport.TgConfig.load(File(cfg.baseDir, "telegram-remote.json")).firehose
+                },
+                onHeartbeat = { touch(File(stateDir, HB_POLLER_FIRE)) },
+            )
+            ?.startIn(this)
         // 🔔 the notifications' watcher: the store's transitions, one pass
         // per daemon tick, its own heartbeat (null with the knob off)
         val notifHandle = stack.notifs
@@ -368,6 +380,7 @@ fun main(args: Array<String>) {
                 spectatorHandle.stop()
                 outboxDrain.stop()
                 pollerHandle?.stop()
+                firePollerHandle?.stop()
                 notifHandle?.stop()
                 liveHandle?.stop()
                 pingHandle.stop()
@@ -536,6 +549,7 @@ private const val HB_SPECTATOR = "hb-spectator"
 private const val HB_CHANNEL = "hb-channel"
 private const val HB_LIVE_VIEW = "hb-live-view"
 private const val HB_POLLER = "hb-poller"
+private const val HB_POLLER_FIRE = "hb-poller-firehose"
 private const val HB_NOTIFS = "hb-subagent-notifs"
 private const val HB_INTERVENTIONS = "hb-interventions"
 private const val HB_PALETTE = "hb-palette"

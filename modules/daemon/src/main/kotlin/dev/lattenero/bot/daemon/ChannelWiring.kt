@@ -160,6 +160,13 @@ internal class ChannelStack(
     val client: ChannelClient,
     val liveView: LivePublisher?,
     val poller: Poller?,
+    /**
+     * THE RENDER BOT'S OWN INTAKE (2/12): a callback_query belongs to the bot
+     * that SENT the message — without this pump every button on a firehose
+     * message (📸, CoT, box, card lanes) is dead. Callback-only; null without
+     * the split.
+     */
+    val firePoller: Poller? = null,
     val hub: LiveHub,
     /** U1b's producer — null with the `event_bus` knob off (zero I/O). */
     val bus: BusProducer? = null,
@@ -1265,10 +1272,40 @@ internal fun wireChannel(
             }
         }
     }
+    // THE FIREHOSE BOT'S OWN INTAKE (2/12): its messages carry the tappable
+    // buttons (📸 PNG, CoT expand, box fold, card lanes) — a callback_query
+    // belongs to the bot that SENT the message, so without this pump every
+    // render button is dead. CALLBACK-ONLY: the owner's words and commands
+    // stay on the commands bot (the partition), and the SAME commands
+    // instance keeps one registry and one owner gate.
+    val firePoller: Poller? = wired?.commands?.let { commands ->
+        if (!TgConfig.load(remote).firehoseSplit) return@let null
+        val fireApi = lanes.live?.api ?: return@let null
+        Poller(
+            api = fireApi,
+            offsetFile = File(pythonState, "tg-offset-firehose"),
+            dispatch = { cfg, update ->
+                when (update) {
+                    is InboundUpdate.Callback -> {
+                        answerCallback(fireApi, update.callbackId)
+                        commands.onCallback(update.data, update.updateId, update.fromId)
+                            ?.let { reply -> speakReply(null, cfg.chatId, reply, fireSpeak, fireSpeakPlain) }
+                    }
+
+                    is InboundUpdate.Message -> logger.info {
+                        "firehose bot: text ignored — commands live on the main bot (render lane is button-only)"
+                    }
+
+                    is InboundUpdate.Attachment -> logger.info { "firehose bot: attachment ignored" }
+                }
+            },
+        )
+    }
     return ChannelStack(
         client,
         liveView,
         wired?.poller,
+        firePoller,
         hub,
         busTaps,
         notifs,
@@ -1841,6 +1878,9 @@ private fun buildPoller(
         },
         ),
         bootLadder = bootLadder,
+        // THE FIREHOSE PUMP'S SHARED HANDLER (2/12): the render bot's taps
+        // run through THIS instance — one registry, one owner gate.
+        commands = commands,
         // THE QUOTA WATCHER (audit item 5): the knob decides whether it
         // exists at all (OFF = not even constructed, the event_bus law).
         quotaWatch = quotaWatch,
@@ -1851,6 +1891,12 @@ private fun buildPoller(
 internal data class PollerWiring(
     val poller: Poller,
     val bootLadder: suspend () -> Unit,
+    /**
+     * THE FIREHOSE PUMP'S SHARED HANDLER (2/12): the callbacks of the render
+     * bot's messages (📸 PNG, CoT expand, box fold, card lanes) run through
+     * the SAME commands instance — one registry, one owner gate.
+     */
+    val commands: BotCommands,
     /** The quota watcher (audit item 5) — null with the `quota_watch` knob off. */
     val quotaWatch: QuotaWatch? = null,
 )
