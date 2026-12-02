@@ -41,6 +41,7 @@ import dev.lattenero.bot.channel.QueryAnswer
 import dev.lattenero.bot.channel.SealFacts
 import dev.lattenero.bot.channel.ServerFrame
 import dev.lattenero.bot.channel.SteerAnswer
+import dev.lattenero.bot.channel.SteerDelivery
 import dev.lattenero.bot.channel.isSubagentSession
 import dev.lattenero.bot.channel.subagentSessionId
 import dev.lattenero.bot.channel.TasksHistory
@@ -1554,6 +1555,17 @@ private fun buildPoller(
                     onCorrection?.invoke(taskId, "steer", text) // U8: the owner's correction, observed
                     return client.steer(taskId, text)
                 }
+
+                // HARD STEER (the fork's cap «steer:interrupt»): the same frame
+                // with requestedDelivery=interrupt — the text goes in AND the
+                // current model step is cut. Only sent when the cap was
+                // announced (an old host would ignore the field and guide).
+                override suspend fun hardSteer(taskId: String, text: String): SteerAnswer {
+                    onCorrection?.invoke(taskId, "steer", text) // the same owner correction, observed
+                    return client.steer(taskId, text, SteerDelivery.INTERRUPT)
+                }
+
+                override fun supportsHardSteer(): Boolean = client.speaks(ChannelSpec.CAP_STEER_INTERRUPT)
 
                 // THE OWNER'S RESPONSE: the fork's respond frame, awaited —
                 // the host's own truth comes back as the tap's answer
