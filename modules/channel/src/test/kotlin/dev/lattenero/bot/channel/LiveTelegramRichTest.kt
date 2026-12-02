@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -82,18 +83,27 @@ class LiveTelegramRichTest {
     }
 
     @Test
-    fun aBlankBlockNeverPostsAnEmptyQuoteFallback(): Unit = runTest {
-        val api = TgApi({ cfg }, engineFactory = engine { req ->
-            seen.add(req)
-            respond(
-                """{"ok":false,"error_code":400,"description":"RICH_MESSAGE_CONTENT_REQUIRED"}""",
-                HttpStatusCode.BadRequest,
-            )
-        })
-        val tg = LiveTelegram(api, Cooldown(readFile = { null }))
+    fun aBlankBlockNeverReachesTheWire(): Unit = runTest {
+        val tg = telegram(HttpStatusCode.OK, """{"ok":true,"result":{"message_id":99}}""")
         val blanks = listOf(buildJsonObject { put("type", "paragraph"); put("text", "") })
         assertNull(tg.sendRich(cfg, blanks))
-        assertEquals(1, seen.size, "only the rich attempt — the empty quote must never 400 too")
+        assertTrue(seen.isEmpty(), "a blank block must not burn a RICH_MESSAGE_CONTENT_REQUIRED 400")
+        Unit
+    }
+
+    @Test
+    fun aBlankBlockIsFilteredButTheVoicedBlockStillSends(): Unit = runTest {
+        val tg = telegram(HttpStatusCode.OK, """{"ok":true,"result":{"message_id":77}}""")
+        val blocks = listOf(
+            buildJsonObject { put("type", "paragraph"); put("text", "") },
+            buildJsonObject { put("type", "paragraph"); put("text", "hola") },
+        )
+        assertEquals(77L, tg.sendRich(cfg, blocks))
+        val rich = requireNotNull(bodyOf(seen.single())["rich_message"]?.jsonObject) {
+            "the rich request lost rich_message"
+        }
+        val sentBlocks = requireNotNull(rich["blocks"]?.jsonArray) { "the rich request lost blocks" }
+        assertEquals(1, sentBlocks.size, "only the voiced block travels")
         Unit
     }
 

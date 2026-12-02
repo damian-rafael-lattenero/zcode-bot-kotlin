@@ -4,11 +4,16 @@ import dev.lattenero.bot.contracts.PyText
 import dev.lattenero.bot.transport.TgConfig
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -76,6 +81,26 @@ class RichVoiceTest {
         assertEquals("true", wire["disable_notification"]!!.jsonPrimitive.content)
         val rich = wire["rich_message"]!!.jsonObject
         assertEquals(1, rich["blocks"]!!.jsonArray.size)
+    }
+
+    @Test
+    fun contentIsJudgedByRichTextNotByBlockCount() {
+        val blank = buildJsonObject { put("type", "paragraph"); put("text", "") }
+        assertFalse(RichVoice.hasContent(blank))
+
+        val inline = buildJsonObject { put("type", "paragraph"); put("text", RichVoice.inline("**bold**")) }
+        assertTrue(RichVoice.hasContent(inline))
+
+        val table = buildJsonObject {
+            put("type", "table")
+            put(
+                "cells",
+                buildJsonArray {
+                    add(buildJsonArray { add(buildJsonObject { put("text", "cell") }) })
+                },
+            )
+        }
+        assertTrue(RichVoice.hasContent(table))
     }
 
     @Test

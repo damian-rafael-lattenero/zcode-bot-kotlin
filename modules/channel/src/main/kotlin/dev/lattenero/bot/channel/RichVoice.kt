@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -46,6 +47,25 @@ object RichVoice {
         })
         put("disable_notification", true)
         if (markup != null) put("reply_markup", JsonPrimitive(PyText.jsonDumps(markup)))
+    }
+
+    /**
+     * Whether a block carries anything the phone can show. The 2/12 lesson:
+     * a NON-empty block list can still compose to an empty rich body, so the
+     * send leg must judge content, not list size. Paragraph/pre/quote text
+     * may be a primitive or an inline-run array; a table carries its content
+     * in its cells.
+     */
+    fun hasContent(block: JsonObject): Boolean = when (block["type"]?.jsonPrimitive?.content) {
+        "table" -> hasText(block["cells"])
+        else -> hasText(block["text"])
+    }
+
+    private fun hasText(element: JsonElement?): Boolean = when (element) {
+        is JsonPrimitive -> element.isString && element.content.isNotBlank()
+        is JsonArray -> element.any(::hasText)
+        is JsonObject -> hasText(element["text"])
+        else -> false
     }
 
     /**

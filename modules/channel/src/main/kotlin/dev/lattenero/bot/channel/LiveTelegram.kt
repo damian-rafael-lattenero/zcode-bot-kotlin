@@ -142,18 +142,19 @@ class LiveTelegram(
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // the live view never raises; one exit per leg
     suspend fun sendRich(cfg: TgConfig, blocks: List<JsonObject>, markup: JsonObject? = null): Long? {
         if (cooldown.active()) return null
-        // AN EMPTY BODY IS NOT A MESSAGE (2/12): Telegram answers
-        // RICH_MESSAGE_CONTENT_REQUIRED, the quote fallback then 400s on the
-        // empty text — two wasted calls per blank chunk (899 in one day,
-        // against the chat's flood budget)
-        if (blocks.isEmpty()) return null
+        // AN EMPTY BODY IS NOT A MESSAGE (2/12): a nonempty block list can
+        // still compose to no content (a blank paragraph, an empty inline
+        // run). Telegram answers RICH_MESSAGE_CONTENT_REQUIRED and the quote
+        // fallback then 400s on the empty text. Filter by CONTENT, not size.
+        val voiced = blocks.filter(RichVoice::hasContent)
+        if (voiced.isEmpty()) return null
         return try {
-            messageIdOf(api.call("sendRichMessage", RichVoice.compose(cfg, blocks, markup)))
+            messageIdOf(api.call("sendRichMessage", RichVoice.compose(cfg, voiced, markup)))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             logger.info { "rich send fell back to blockquote: ${e.message}" }
-            fallbackQuote(cfg, blocks, markup)
+            fallbackQuote(cfg, voiced, markup)
         }
     }
 
