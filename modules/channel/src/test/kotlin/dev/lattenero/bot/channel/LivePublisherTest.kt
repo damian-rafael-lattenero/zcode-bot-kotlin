@@ -269,7 +269,7 @@ class LivePublisherTest {
             frame(taskId, "agent_thought_chunk", at = 1_100, "content" to JsonPrimitive(blockText)),
             nowMs = 1_100,
         )
-        now += 31_000L // the swap's re-birth is a SECOND birth: the spacing applies
+        now += 61_000L // the feed's swap window: at most once a minute, only when the feed spoke
         publisher.tick() // the block sealed → the NATIVE expandable quote speaks, the card swaps
         // THE NATIVE THINKING (5/11): the whole block travels INSIDE the
         // rich message — the client collapses/expands it, no custom button.
@@ -353,11 +353,13 @@ class LivePublisherTest {
     }
 
     @Test
-    fun theCardEditsInPlaceWithinTheWindowAndReclaimsTheBottomAfterIt() = runTest {
-        // THE 5/11 LAW («no estoy viendo el cartel»): a changed render EDITS
-        // the card in place (the seconds tick without a new message); the
-        // delete+re-birth that keeps it «debajo de todo» fires at most once
-        // per spacing window — the 4/11 flicker (card missing up to 30s) died
+    fun theCardEditsInPlaceOnRealEventsAndNeverRebirthsOnTheClock(): Unit = runTest {
+        // THE 2/12 LAW (the 928-birth day): the render's seconds are NOT an
+        // event — a tick that only moved the clock writes nothing (the old
+        // 30 s reclaim re-birthed the card around the clock), a REAL frame
+        // edits in place, and with no frame the elapsed time may move the
+        // card at most once a minute (the heartbeat). The card never deletes
+        // itself; only the feed's swap (when the feed spoke) does that.
         val taskId = "task-9"
         val hub = LiveHub()
         hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
@@ -367,30 +369,45 @@ class LivePublisherTest {
         val publisher = publisher(wire, hub, clock = { now })
         publisher.tick() // the birth
         val afterBirth = wire.bodies.size
-        // WITHIN the window: the render changed (the seconds ticked) — the
-        // card EDITS itself, no delete, no new message, no flood
+        // the clock alone: five seconds of rendered elapsed, not a new event
         now += 5_000L
         publisher.tick()
-        val inWindow = wire.bodies.drop(afterBirth).map { it.second }
-        assertEquals(listOf("editMessageText"), inWindow, "the seconds tick by EDITING the same message")
-        val edited = wire.bodies.last { it.second == "editMessageText" }.first
-        assertTrue("⏳ <b>Processing..." in edited, "the card speaks the owner's wording: $edited")
-        // the window lifts: the next change RECLAIMS the bottom — delete +
-        // re-birth, once per window at most
-        now += 31_000L
+        assertEquals(afterBirth, wire.bodies.size, "the seconds alone move nothing — they are not an event")
+        // a REAL frame: one edit in place, no delete, no new message
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 1_100, "content" to JsonPrimitive("más")), nowMs = 1_100)
         publisher.tick()
-        val reclaim = wire.bodies.drop(afterBirth + inWindow.size).map { it.second }
-        assertTrue("deleteMessage" in reclaim, "the old card dies to reclaim the bottom")
-        assertEquals("sendMessage", wire.bodies.last().second, "the card is REBORN last (classic: scroll)")
-        // a quiet tick (no events, fixed clock): the render did not change —
-        // nothing moves (the change law keeps the 429 budget alive)
-        val before = wire.bodies.size
+        assertEquals(
+            listOf("editMessageText"),
+            wire.bodies.drop(afterBirth).map { it.second },
+            "a real frame EDITS the same message",
+        )
+        assertTrue("⏳ <b>Processing..." in wire.bodies.last().first, "the card keeps the owner's wording")
+        // the heartbeat: with no frame at all, the clock may still move the
+        // card once a minute — never a birth, never a delete
+        val beforeHeartbeat = wire.bodies.size
+        now += 61_000L
         publisher.tick()
-        assertEquals(before, wire.bodies.size, "no change, no redraw")
+        assertEquals(
+            listOf("editMessageText"),
+            wire.bodies.drop(beforeHeartbeat).map { it.second },
+            "the heartbeat edits in place; the card never deletes itself",
+        )
+        // six idle minutes: zero births, zero deletes — the flood is gone
+        repeat(12) {
+            now += 31_000L
+            publisher.tick()
+        }
+        assertEquals(
+            1,
+            cardBodies(wire).count { "<b>" in it.first },
+            "the card is born ONCE: ${cardBodies(wire).size} cards",
+        )
+        assertTrue(wire.bodies.none { it.second == "deleteMessage" }, "no delete churn on a quiet turn")
+        Unit
     }
 
     @Test
-    fun aThrottledWindowKeepsTheCardWhereItIsStaleButPresent() = runTest {
+    fun aThrottledWindowKeepsTheCardWhereItIsStaleButPresent(): Unit = runTest {
         val taskId = "task-9"
         val hub = LiveHub()
         hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
@@ -409,12 +426,17 @@ class LivePublisherTest {
             wire.bodies.drop(afterBirth).none { it.second == "deleteMessage" },
             "no redraw under throttle — the card is never left deleted",
         )
-        // the window lifts: the card re-draws with the CURRENT state
+        // the window lifts: the pending frame EDITS the same card with the
+        // CURRENT state — no delete, no birth (2/12: the clock never swaps)
         nowSec = 5_000.0
-        clockMs += 31_000L // the redraw is a SECOND birth: the spacing gate applies
+        clockMs += 31_000L
         publisher.tick()
-        val methods = wire.bodies.drop(afterBirth).map { it.second }
-        assertTrue("deleteMessage" in methods && wire.bodies.last().second == "sendMessage")
+        assertEquals(
+            listOf("editMessageText"),
+            wire.bodies.drop(afterBirth).map { it.second },
+            "the pending frame edits in place on lift",
+        )
+        Unit
     }
 
     @Test
@@ -497,7 +519,7 @@ class LivePublisherTest {
     }
 
     @Test
-    fun summaryKeepsTheFeedSilentButTheCardStillRenders() = runTest {
+    fun summaryKeepsTheFeedSilentButTheCardStillRenders(): Unit = runTest {
         val taskId = "task-9"
         val hub = LiveHub()
         hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
@@ -531,14 +553,16 @@ class LivePublisherTest {
             ),
             nowMs = 1_200,
         )
-        now += 31_000L // the redraw is a SECOND birth: the spacing gate applies
+        now += 31_000L
         publisher.tick()
         assertEquals(emptyList(), spoken.toList(), "SUMMARY: the feed is silent — the DATA obeys the level")
-        val methods = wire.bodies.drop(afterBirth).map { it.second }
-        assertTrue(
-            "deleteMessage" in methods && wire.bodies.last().second == "sendMessage",
-            "the card STILL re-draws last — the process is never hidden",
+        assertEquals(
+            listOf("editMessageText"),
+            wire.bodies.drop(afterBirth).map { it.second },
+            "the card STILL renders (edited in place) — the process is never hidden",
         )
+        assertTrue("⏳" in wire.bodies.last().first, "the render carries the process header")
+        Unit
     }
 
     @Test
@@ -795,6 +819,69 @@ class LivePublisherTest {
         assertTrue("View output" !in markup, "no non-PNG door: $markup")
     }
 
+    @Test
+    fun anIdleLiveTurnNeverRebirthsTheCard(): Unit = runTest {
+        // THE 2/12 INCIDENT: a live turn with no frames stayed live all night
+        // and the 30 s reclaim re-birthed its card every window — 928
+        // sendMessage in a day, Telegram answered retry_after=30089. A quiet
+        // turn now edits at most once a minute and NEVER swaps the card.
+        val taskId = "task-9"
+        val hub = LiveHub()
+        var now = TICK_MS
+        hub.apply(frame(taskId, "task_run_started", at = now), nowMs = now)
+        hub.apply(frame(taskId, "agent_thought_chunk", at = now, "content" to JsonPrimitive("pensando")), nowMs = now)
+        val wire = Wire()
+        val publisher = publisher(wire, hub, clock = { now })
+        publisher.tick() // the birth
+        val births = cardBodies(wire).count { "<b>" in it.first }
+        repeat(12) {
+            now += 31_000L
+            publisher.tick()
+        }
+        assertEquals(births, cardBodies(wire).count { "<b>" in it.first }, "the clock never re-births the card")
+        assertTrue(wire.bodies.none { it.second == "deleteMessage" }, "no delete churn on a silent turn")
+        val edits = wire.bodies.count { it.second == "editMessageText" }
+        assertTrue(edits <= 7, "heartbeat only: about one edit a minute, got $edits in six")
+        Unit
+    }
+
+    @Test
+    fun plainFeedMessagesCoalesceIntoOneSend(): Unit = runTest {
+        // THE FLOOD LAW (2/12): two tool-open one-liners in the same tick used
+        // to be TWO sends (each spends the chat's budget); plain messages now
+        // coalesce into one — the interactive ones keep their own doors.
+        val taskId = "task-9"
+        val hub = LiveHub()
+        hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 1_050, "content" to JsonPrimitive("arranco")), nowMs = 1_050)
+        val wire = Wire()
+        val spoken = mutableListOf<String>()
+        val publisher = publisher(wire, hub, spoken) // VERBOSE is the default
+        publisher.tick() // the birth — feedSeen snapshots here
+        spoken.clear()
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 1_500, "status" to JsonPrimitive("pending"),
+                "toolId" to JsonPrimitive("t1"), "toolName" to JsonPrimitive("Bash"),
+                "input" to buildJsonObject { put("command", "git status") },
+            ),
+            nowMs = 1_500,
+        )
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 1_501, "status" to JsonPrimitive("pending"),
+                "toolId" to JsonPrimitive("t2"), "toolName" to JsonPrimitive("Read"),
+                "input" to buildJsonObject { put("file_path", "/w/a.kt") },
+            ),
+            nowMs = 1_501,
+        )
+        publisher.tick()
+        val opens = spoken.filter { "▶️" in it }
+        assertEquals(1, opens.size, "two plain one-liners coalesce into ONE send: $spoken")
+        assertTrue("Bash" in opens.single() && "Read" in opens.single(), "both ride the same send")
+        Unit
+    }
+
     private companion object {
         const val TICK_MS = 2_000L
     }
@@ -946,7 +1033,7 @@ class LivePublisherTest {
     // ---- the 5s progress pings (v2 §4) ----------------------------------------
 
     @Test
-    fun thePingSpeaksWhileTheCoTFlowsAndSkipsSilenceAndBash() = runTest {
+    fun thePingSpeaksWhileTheCoTFlowsAndSkipsSilenceAndBash(): Unit = runTest {
         val taskId = "task-9"
         val hub = LiveHub()
         hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
@@ -957,31 +1044,38 @@ class LivePublisherTest {
         val publisher = publisher(wire, hub, spoken, clock = { now })
         publisher.pingTick()
         assertTrue("🧠 thinking 3k" in spoken, "the first ping of the action counts 1: $spoken")
-        // new chars, one cadence later: the counter climbs (the number law)
+        // new chars five seconds later: the FLOOR (one a minute, 2/12) holds
+        // the ping back — this used to be a second message every 5 s (12/min)
         hub.apply(frame(taskId, "agent_thought_chunk", at = 6_050, "content" to JsonPrimitive("q".repeat(1500))), nowMs = 6_050)
         now = 11_000L
         publisher.pingTick()
-        assertTrue("🧠 thinking 4,5k" in spoken, "the counter climbs with new chars: $spoken")
+        assertEquals(1, spoken.size, "the 60 s floor: new chars alone do not ping")
+        // a minute after the last ping, with a fresh frame: the counter climbs
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 67_000, "content" to JsonPrimitive("r".repeat(1500))), nowMs = 67_000)
+        now = 67_100L
+        publisher.pingTick()
+        assertTrue("🧠 thinking 6k" in spoken, "the counter climbs once the floor allows: $spoken")
         // NO new chars since the last ping: silence is data — skip
-        now = 16_000L
+        now = 68_000L
         publisher.pingTick()
         assertEquals(2, spoken.size, "no new chars, no ping")
         // a bash lane streams NO pings — the card already carries the command
         hub.apply(
             frame(
-                taskId, "tool_call", at = 16_100,
+                taskId, "tool_call", at = 68_100,
                 "toolId" to JsonPrimitive("tb"), "toolName" to JsonPrimitive("Bash"),
                 "input" to buildJsonObject { put("command", "npm test") },
             ),
-            nowMs = 16_100,
+            nowMs = 68_100,
         )
-        now = 21_000L
+        now = 69_000L
         publisher.pingTick()
         assertEquals(2, spoken.size, "bash streams no pings")
+        Unit
     }
 
     @Test
-    fun thePingCounterResetsWhenTheActionChanges() = runTest {
+    fun thePingCounterResetsWhenTheActionChanges(): Unit = runTest {
         val taskId = "task-9"
         val hub = LiveHub()
         hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
@@ -992,31 +1086,55 @@ class LivePublisherTest {
         val publisher = publisher(wire, hub, spoken, clock = { now })
         publisher.pingTick()
         hub.apply(frame(taskId, "agent_thought_chunk", at = 6_050, "content" to JsonPrimitive("d".repeat(2500))), nowMs = 6_050)
-        now = 11_000L
+        // the 60 s floor (2/12): the second thinking ping waits its minute,
+        // with a fresh frame so the freshness gate is not what skips it
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 67_000, "content" to JsonPrimitive("e".repeat(2500))), nowMs = 67_000)
+        now = 67_100L
         publisher.pingTick()
-        assertTrue("🧠 thinking 5k" in spoken, "$spoken")
+        assertTrue("🧠 thinking 7,5k" in spoken, "$spoken")
         // an Edit with a LIVE diff opens: the identity changes — count from 1
         hub.apply(
             frame(
-                taskId, "tool_call_update", at = 11_100, "status" to JsonPrimitive("pending"),
+                taskId, "tool_call_update", at = 67_200, "status" to JsonPrimitive("pending"),
                 "toolId" to JsonPrimitive("te"), "toolName" to JsonPrimitive("Edit"),
                 "input" to buildJsonObject {
                     put("file_path", "/w/report.txt"); put("old_string", "a\nb\nc"); put("new_string", "a\nX\nc\nd")
                 },
             ),
-            nowMs = 11_100,
+            nowMs = 67_200,
         )
-        now = 16_200L
+        // a fresh frame after the floor, WITHOUT changing the counts
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 128_000, "status" to JsonPrimitive("in_progress"),
+                "toolId" to JsonPrimitive("te"), "toolName" to JsonPrimitive("Edit"),
+                "input" to buildJsonObject {
+                    put("file_path", "/w/report.txt"); put("old_string", "a\nb\nc"); put("new_string", "a\nX\nc\nd")
+                },
+            ),
+            nowMs = 128_000,
+        )
+        now = 128_100L
         publisher.pingTick()
         assertTrue("✏️ Editing file report.txt +3 −2" in spoken, "the new action's pings count from 1: $spoken")
         // the counts did not change: skip
-        now = 21_300L
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 129_000, "status" to JsonPrimitive("in_progress"),
+                "toolId" to JsonPrimitive("te"), "toolName" to JsonPrimitive("Edit"),
+                "input" to buildJsonObject {
+                    put("file_path", "/w/report.txt"); put("old_string", "a\nb\nc"); put("new_string", "a\nX\nc\nd")
+                },
+            ),
+            nowMs = 129_000,
+        )
+        now = 129_100L
         publisher.pingTick()
         assertEquals(3, spoken.size, "unchanged counts, no ping")
         // the counts move: the counter climbs within the SAME action
         hub.apply(
             frame(
-                taskId, "tool_call_update", at = 21_400, "status" to JsonPrimitive("pending"),
+                taskId, "tool_call_update", at = 190_000, "status" to JsonPrimitive("in_progress"),
                 "toolId" to JsonPrimitive("te"), "toolName" to JsonPrimitive("Edit"),
                 "input" to buildJsonObject {
                     put("file_path", "/w/report.txt")
@@ -1024,11 +1142,12 @@ class LivePublisherTest {
                     put("new_string", "a\nX\nc\nd\ne\nf")
                 },
             ),
-            nowMs = 21_400,
+            nowMs = 190_000,
         )
-        now = 26_500L
+        now = 190_100L
         publisher.pingTick()
         assertTrue("✏️ Editing file report.txt +5 −4" in spoken, "$spoken")
+        Unit
     }
 
     @Test
@@ -1118,7 +1237,11 @@ class LivePublisherTest {
         // running total is the FILE's (+3−2 + +2−1 = +5 −3), not the rung's
         hub.apply(editFrame("te1", "a\nb\nc", "a\nX\nc\nd", status = "completed"), nowMs = now + 100)
         hub.apply(editFrame("te2", "x\ny", "x\nz\nw"), nowMs = now + 100)
-        now += 5_100L
+        // the 60 s floor (2/12): the second rung waits its minute, with a
+        // fresh frame so the freshness gate is not what skips it
+        now = 67_000L
+        hub.apply(editFrame("te2", "x\ny", "x\nz\nw", status = "in_progress"), nowMs = now)
+        now = 67_100L
         publisher.pingTick()
         assertTrue("✏️ Editing file report.txt +5 −3" in spoken, "the ladder accumulates the file: $spoken")
     }

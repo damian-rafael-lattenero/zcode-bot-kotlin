@@ -47,7 +47,11 @@ object SendPolicy {
      * _tg_retryable: 4xx (but not 429) fails fast; anything carrying a
      * retry_after (a 429) parks; the rest (5xx, network resets) retries.
      */
+    @Suppress("ReturnCount") // one guard per line — _tg_retryable's shape
     fun tgRetryable(t: Throwable): Boolean {
+        // our own per-chat budget: a local wall that does not clear in the
+        // backoff window — retrying it is hammering with extra steps (2/12)
+        if (t is WriteBudgetExceeded) return false
         val code = (t as? TgHttpException)?.code
         if (code != null && code in CLIENT_ERROR_RANGE && code != TOO_MANY) return false
         return retryAfterOf(t) == null

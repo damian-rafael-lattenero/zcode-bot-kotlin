@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import dev.lattenero.bot.contracts.PyText
+import dev.lattenero.bot.transport.CH_REPLY
 import dev.lattenero.bot.transport.TgConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kap.Behavior
@@ -450,17 +451,63 @@ class LiveHub(
 internal const val STALE_SEAL_MS = 900_000L
 
 /**
+ * THE FEED'S BATCHING (2/12 — the flood law): consecutive PLAIN feed
+ * messages (no page, no CoT block, no button) coalesce into as few sends as
+ * the reply cap allows; every INTERACTIVE message keeps its own send and
+ * its own doors. Pure: the run split and the packing are values, tested
+ * without a socket.
+ */
+internal object FeedBatch {
+
+    sealed interface Run {
+        data class Plain(val texts: List<String>) : Run
+        data class One(val msg: FeedMessage) : Run
+    }
+
+    /** The feed in order, adjacent plain messages folded into one run. */
+    fun runs(feed: List<FeedMessage>): List<Run> =
+        feed.fold(emptyList()) { acc, msg ->
+            if (msg.isInteractive()) {
+                acc + Run.One(msg)
+            } else {
+                when (val last = acc.lastOrNull()) {
+                    is Run.Plain -> acc.dropLast(1) + Run.Plain(last.texts + msg.text)
+                    else -> acc + Run.Plain(listOf(msg.text))
+                }
+            }
+        }
+
+    /** Packs the plain texts into sends no longer than [cap] code points. */
+    fun pack(texts: List<String>, cap: Int = CH_REPLY): List<String> =
+        texts.fold(emptyList()) { acc, text ->
+            val last = acc.lastOrNull()
+            if (last != null && PyText.cpLength(last) + GAP_CP + PyText.cpLength(text) <= cap) {
+                acc.dropLast(1) + (last + "\n\n" + text)
+            } else {
+                acc + text
+            }
+        }
+
+    private fun FeedMessage.isInteractive(): Boolean =
+        pages != null || block != null || editPath != null || png != null || pngCommand != null
+
+    /** The "\n\n" between two coalesced messages. */
+    private const val GAP_CP = 2
+}
+
+/**
  * THE CARD IS THE PROCESS, THE FEED IS THE DATA (the owner's root law,
  * 2/11: «separate the data from the process properly — the process must always
  * be visible, the data must be shown in an orderly way» [translated]). THE CARD: one
  * Telegram message born at the turn's start carrying the WORKING header
  * (the elapsed since the real start) and the NOW line (verb + target +
- * that tool's own elapsed) — and it is RE-DRAWN AS THE CHAT'S LAST
- * MESSAGE after every event (the delete+redraw machinery, not only at
- * completions): nothing the bot says may bury the process. Honest about
- * lag: the redraw rides the 3s tick and the change law (a quiet render
- * moves nothing), and under a 429 window the card stays where it is —
- * stale but present, never missing. At `task_complete` the seal speaks
+ * that tool's own elapsed) — and it is EDITED IN PLACE on every real
+ * frame (a clock-only render waits the one-minute heartbeat): nothing
+ * the bot says may bury the process. The card follows the feed down only
+ * on the feed's own swap (2/12). Honest about lag: the redraw rides the
+ * 3s tick and the change law (a quiet render moves nothing), and under a
+ * 429 window the card stays where it is — stale but present, never missing.
+ * At `task_complete` the seal speaks
  * the one-line record and the turn's ORGANIZED DIGEST (the steps with
  * their tools, the conclusion marked ✅ — [TurnDigest]).
  *
@@ -468,8 +515,9 @@ internal const val STALE_SEAL_MS = 900_000L
  * read the bash commands…» [translated]): every tick drains [TranscriptFeed]'s
  * diff — each tool CLOSE becomes its own message with its real content,
  * and each sealed CoT block becomes a COLLAPSED message (header + button,
- * never the text) — the card SWAPS (delete → feed → re-birth last) in the
- * same tick. The tap on a collapsed message EXPANDS THE BLOCK IN PLACE
+ * never the text); plain one-liners coalesce (2/12). The card SWAPS
+ * (delete → feed → re-birth last) at most once a minute, only when the
+ * feed spoke. The tap on a collapsed message EXPANDS THE BLOCK IN PLACE
  * ([toggle], 2/11: «the place for the text to appear IS IN THE BUTTON» [translated]),
  * another tap re-collapses. The level ([FeedVerbosity], read PER TICK
  * from the injected setting — policy §7: the publisher never reads files)
@@ -597,6 +645,21 @@ class LivePublisher(
     private var giftsSnapshot: GiftsMenu.Gifts? = null
     private var giftsAttemptAtMs: Long = 0
     private var giftsOkAtMs: Long = 0
+
+    /**
+     * THE WRITE CLOCK (2/12): one immutable value, replaced whole — a failed
+     * edit waits the heartbeat instead of hammering every 3 s tick, the last
+     * rendered FRAME stamp is the only "the card really changed" signal (the
+     * seconds are not news), and the ping's floor is one a minute.
+     */
+    private data class CardWrites(
+        /** Null = never: the first write is always due, whatever clock the caller injects. */
+        val lastEditAtMs: Long? = null,
+        val lastRenderedEventAtMs: Long? = null,
+        val lastPingAtMs: Long? = null,
+    )
+
+    private val cardWrites = Behavior.of(CardWrites())
 
     /**
      * THE CoT REGISTRY (the collapsed blocks' tap world) — built lazily
@@ -825,29 +888,30 @@ class LivePublisher(
     }
 
     /**
-     * THE CARD EDITS IN PLACE, THE RECLAIM IS BOUNDED (the owner's 5/11
-     * verdict: «I am not seeing the card» [translated]): a changed render now EDITS the
-     * message (Telegram's editMessageText — the seconds tick without a
-     * single new message), and the delete+re-birth that keeps the card
-     * «below everything» [translated] fires at most ONCE per [BIRTH_SPACING_MS] window —
-     * the 4/11 flicker died right here (the old redraw deleted first and
-     * the spacing law then blocked the re-birth: the card went MISSING for
-     * up to 30s at a stretch — six births in 2.5 minutes). Under a 429
-     * window the whole redraw skips — the card stays where it is, stale
-     * but present, and the next tick re-draws when the window lifts.
+     * THE CARD EDITS IN PLACE — THE CLOCK IS NOT AN EVENT (2/12): the render
+     * ticks the elapsed seconds, so a plain text compare re-edited every 3 s
+     * (20 writes/min) and the old timed reclaim re-birthed the card around
+     * the clock — 928 births in one day, Telegram answered retry_after=30089.
+     * A render now moves for a REAL frame ([TurnLive.lastEventAtMs]) or, at
+     * most, one clock heartbeat a minute; the card NEVER deletes itself (the
+     * delete+re-birth lives in the feed's swap, where the card must follow
+     * the data). Under a 429 window the whole redraw skips — stale but
+     * present, and the next tick re-draws when the window lifts.
      */
+    // one guard per early exit (the clock gate, the window, the unchanged render)
+    @Suppress("ReturnCount")
     private suspend fun redrawCard(cfg: TgConfig, state: TurnLive, now: Long, liveMid: Long) {
+        val writes = cardWrites.current
+        val eventChanged = state.lastEventAtMs != writes.lastRenderedEventAtMs
+        val sinceEdit = writes.lastEditAtMs?.let { now - it } ?: Long.MAX_VALUE
+        if (!eventChanged && sinceEdit < CARD_CLOCK_HEARTBEAT_MS) return
+        if (telegram.throttled()) return
         val text = LiveTurn.render(state, now, channelAlive(), verbs, giftsForCard(now))
         if (text == lastText) return // nothing visible changed: the card stays
-        if (telegram.throttled()) return
-        val reclaimDue = now - (lastBirthAtMs ?: 0L) >= BIRTH_SPACING_MS
-        if (reclaimDue) {
-            telegram.delete(cfg, liveMid)
-            statusMessageId = null
-            lastText = ""
-            tryBirth(cfg, state, text)
-        } else {
-            if (telegram.editPlain(cfg, liveMid, text, cardMarkup(state))) lastText = text
+        cardWrites.update { it.copy(lastEditAtMs = now) } // the attempt's stamp: a failure waits the heartbeat
+        if (telegram.editPlain(cfg, liveMid, text, cardMarkup(state))) {
+            lastText = text
+            cardWrites.update { it.copy(lastRenderedEventAtMs = state.lastEventAtMs) }
         }
     }
 
@@ -856,14 +920,13 @@ class LivePublisher(
      * seen pointer and this tick's state, spoken through the render lane.
      * The feed speaks FIRST and the card follows it down (the owner's
      * rule: «the thinking box must always be redrawn as the last
-     * message of everything» [translated]) — but the reclaim rides [redrawCard]'s bounded
-     * window (the 5/11 law): when the spacing window is open the card
-     * swaps last as before; when it is not, the feed speaks below the
-     * card and the next window's tick reclaims the bottom — the card is
-     * NEVER deleted without a re-birth guaranteed (the 4/11 orphan).
-     * Back-pressure: a cooldown window skips the whole drain WITHOUT
-     * advancing the seen pointer — the next tick re-speaks the same diff
-     * when it lifts.
+     * message of everything» [translated]) — but ONLY when the feed
+     * actually spoke and the swap window ([RECLAIM_SPACING_MS]) is open,
+     * and only after a LANDED delete: a refused delete (window/429) never
+     * births a twin card. Between feeds the card edits in place; a quiet
+     * turn never swaps. Back-pressure: a cooldown window skips the whole
+     * drain WITHOUT advancing the seen pointer — the next tick re-speaks
+     * the same diff when it lifts.
      */
     // one guard per early exit (silent level, throttle window) — the drain's own shape
     @Suppress("ReturnCount")
@@ -879,28 +942,28 @@ class LivePublisher(
         if (feed.isEmpty()) return
         val mid = statusMessageId
         speakFeed(feed, state)
-        if (mid != null) {
-            val reclaimDue = now - (lastBirthAtMs ?: 0L) >= BIRTH_SPACING_MS
-            if (reclaimDue) {
-                telegram.delete(cfg, mid)
-                statusMessageId = null
-                lastText = ""
-                tryBirth(cfg, state, LiveTurn.render(state, now, channelAlive(), verbs, giftsForCard(now)))
-            }
-            // window closed: the card stays above the feed this round — the
-            // next window's redrawCard reclaims the bottom (edit-in-place law)
+        // the swap needs a card, the window AND a LANDED delete — a refused
+        // delete (window/429) never births a twin card
+        val swapped = mid != null &&
+            now - (lastBirthAtMs ?: 0L) >= RECLAIM_SPACING_MS &&
+            telegram.delete(cfg, mid)
+        if (swapped) {
+            statusMessageId = null
+            lastText = ""
+            tryBirth(cfg, state, LiveTurn.render(state, now, channelAlive(), verbs, giftsForCard(now)))
         }
         logger.info {
             "transcript feed: ${feed.size} message(s) spoken " +
-                "(card=${if (mid != null) "reclaim" else "absent"})"
+                "(card=${if (swapped) "reclaim" else if (mid != null) "kept" else "absent"})"
         }
     }
 
     /**
-     * Speaks the feed's diff and REGISTERS every collapsed message: a CoT
-     * block via its registry, a tool output box BY FOLDING its birth (U5b
-     * — the fold names the id, the send names the message). The collapsed
-     * header is all the chat sees until the owner asks.
+     * Speaks the feed's diff. PLAIN messages (no page, no CoT block, no
+     * button) coalesce into as few sends as the reply cap allows — the
+     * 2/12 flood law: a VERBOSE burst of one-liners was one send each,
+     * and every send spends the chat's budget. Every INTERACTIVE message
+     * keeps its own send and its own doors ([speakOne]).
      *
      * THE VIOLET VOICE (5/11, knob-gated): the CoT blocks travel as RICH
      * messages — the native expandable quote for the thinking (no custom
@@ -909,45 +972,61 @@ class LivePublisher(
      * speaks it). richVoice=false keeps the old shapes.
      */
     private suspend fun speakFeed(feed: List<FeedMessage>, state: TurnLive) {
-        feed.forEach { msg ->
-            // a COLLAPSED tool output: the header speaks and the 📸 rows are
-            // its ONLY buttons (the owner, 26/11: the outputs are images and
-            // nothing that is not an image is shown). The words stay in the
-            // registry — the image is the door to them.
-            msg.pages?.let { pages ->
-                speakBox(state, pages, boxDoors(msg)) { markup -> speakPlain(msg.text, markup) }
-                return@forEach
+        FeedBatch.runs(feed).forEach { run ->
+            when (run) {
+                is FeedBatch.Run.Plain -> FeedBatch.pack(run.texts).forEach { text -> speak(text, null) }
+                is FeedBatch.Run.One -> speakOne(run.msg, state)
             }
-            // A WRITE/EDIT CLOSE: the diff speaks with its 📸 door — the file
-            // viewer went with every other non-PNG door
-            if (msg.editPath != null) {
-                val (markup, id) = pngMarkup(msg, null)
-                anchor(id, speakPlain(msg.text, markup))
-                return@forEach
-            }
-            val block = msg.block ?: run {
-                val (markup, id) = pngMarkup(msg, null)
-                anchor(id, speak(msg.text, markup))
-                return@forEach
-            }
-            val text = when (block) {
-                0 -> state.cotPending.takeIf { it.isNotBlank() }
-                else -> state.cotBlocks.getOrNull(block - 1)
-            } ?: return@forEach
-            // the thinking: NATIVE expand/collapse (10.3's expandable quote)
-            // — the custom toggle button retires with the rich client. The
-            // block's number rides the header when the registry knows it.
-            val thinking = RichVoice.thinkingBlocks(text, block.takeIf { it > 0 })
-            if (richVoice && telegram.sendRich(config(), thinking) != null) {
-                return@forEach
-            }
-            cotBlocks.speakCollapsed(
-                number = if (block == 0) null else block,
-                text = text,
-                cp = PyText.cpLength(text),
-                send = { markup -> speak(msg.text, markup) },
-            )
         }
+    }
+
+    /**
+     * Speaks ONE interactive feed message and REGISTERS it: a CoT block via
+     * its registry, a tool output box BY FOLDING its birth (U5b — the fold
+     * names the id, the send names the message). The collapsed header is all
+     * the chat sees until the owner asks.
+     */
+    // one exit per message shape (box, close, block, missing block) — the feed's vocabulary
+    @Suppress("ReturnCount")
+    private suspend fun speakOne(msg: FeedMessage, state: TurnLive) {
+        // a COLLAPSED tool output: the header speaks and the 📸 rows are
+        // its ONLY buttons (the owner, 26/11: the outputs are images and
+        // nothing that is not an image is shown). The words stay in the
+        // registry — the image is the door to them.
+        val pages = msg.pages
+        if (pages != null) {
+            speakBox(state, pages, boxDoors(msg)) { markup -> speakPlain(msg.text, markup) }
+            return
+        }
+        // A WRITE/EDIT CLOSE: the diff speaks with its 📸 door — the file
+        // viewer went with every other non-PNG door
+        if (msg.editPath != null) {
+            val (markup, id) = pngMarkup(msg, null)
+            anchor(id, speakPlain(msg.text, markup))
+            return
+        }
+        val block = msg.block ?: run {
+            val (markup, id) = pngMarkup(msg, null)
+            anchor(id, speak(msg.text, markup))
+            return
+        }
+        val text = when (block) {
+            0 -> state.cotPending.takeIf { it.isNotBlank() }
+            else -> state.cotBlocks.getOrNull(block - 1)
+        } ?: return
+        // the thinking: NATIVE expand/collapse (10.3's expandable quote)
+        // — the custom toggle button retires with the rich client. The
+        // block's number rides the header when the registry knows it.
+        val thinking = RichVoice.thinkingBlocks(text, block.takeIf { it > 0 })
+        if (richVoice && telegram.sendRich(config(), thinking) != null) {
+            return
+        }
+        cotBlocks.speakCollapsed(
+            number = if (block == 0) null else block,
+            text = text,
+            cp = PyText.cpLength(text),
+            send = { markup -> speak(msg.text, markup) },
+        )
     }
 
     /** Registers the message's shot (when the 📸 door is wired) and answers its id. */
@@ -1228,6 +1307,8 @@ class LivePublisher(
         lastText = text
         lastBirthAtMs = now
         lastBirthTaskId = state.taskId
+        // the birth IS a landed write of THIS frame — the clock's baseline
+        cardWrites.update { it.copy(lastEditAtMs = now, lastRenderedEventAtMs = state.lastEventAtMs) }
         orphanStore?.save(born, state.taskId) // the boot seal's pointer
         logger.info { "live view born: taskId=${state.taskId} message_id=$statusMessageId" }
     }
@@ -1294,9 +1375,9 @@ class LivePublisher(
         if (!channelAlive() || state.typedError != null || state.apiRetry != null) return
         val silence = now - (state.lastEventAtMs ?: now)
         if (silence >= LiveTurn.STALE_SOFT_MS) return // frozen — silence is data
-        // FLOOD SAFETY (the standing law): the ping rides the firehose; a
-        // cooldown window would DELAY the send — a delayed ping is a queued
-        // ping. DROP it: never queue, never burst, max one per 5s per turn.
+        // FLOOD SAFETY (the standing law): a ping is a NEW message — the 5 s
+        // tick was 12/min on its own, so a ping actually SPEAKS at most once
+        // a minute ([PING_MIN_GAP_MS]); the card already carries the rest.
         if (telegram.throttled()) return
         when (val phase = state.phase) {
             is TurnPhase.Thinking -> {
@@ -1304,10 +1385,13 @@ class LivePublisher(
                 // No new chars since the last ping = silence is data — skip.
                 val fresh = state.lastThoughtAtMs != null && now - state.lastThoughtAtMs < LiveTurn.COT_QUIET_MS
                 if (!fresh || state.thoughtChars == pingLastThoughtChars) return
+                val lastPing = cardWrites.current.lastPingAtMs
+                if (lastPing != null && now - lastPing < PING_MIN_GAP_MS) return
                 if (pingActionKey != PING_THINKING) resetPacing(PING_THINKING)
                 pingCounter += 1
                 pingLastThoughtChars = state.thoughtChars
                 val text = "🧠 thinking ${LiveTurn.fmtKDecimal(state.thoughtChars.toLong())}"
+                cardWrites.update { it.copy(lastPingAtMs = now) }
                 speak(text, null)
                 logger.info { "progress ping #$pingCounter: $text (taskId=${state.taskId.takeLast(TASK_ID_TAIL)})" }
             }
@@ -1332,9 +1416,12 @@ class LivePublisher(
                 val editKey = "$basename +${totals.first} −${totals.second}"
                 if (pingActionKey != diff.toolId) resetPacing(diff.toolId)
                 if (editKey == pingLastEditKey) return // the counts did not change
+                val lastPing = cardWrites.current.lastPingAtMs
+                if (lastPing != null && now - lastPing < PING_MIN_GAP_MS) return
                 pingCounter += 1
                 pingLastEditKey = editKey
                 val text = "✏️ Editing file $basename +${totals.first} −${totals.second}"
+                cardWrites.update { it.copy(lastPingAtMs = now) }
                 speak(text, null)
                 logger.info { "progress ping #$pingCounter: $text (taskId=${state.taskId.takeLast(TASK_ID_TAIL)})" }
             }
@@ -1377,6 +1464,24 @@ class LivePublisher(
 
         /** Two births never ride closer than this (the flap's flood guard). */
         const val BIRTH_SPACING_MS = 30_000L
+
+        /**
+         * THE FEED'S SWAP (2/12): the card follows the data down at most
+         * once a minute, and only when the feed actually spoke — the old
+         * 30 s window re-birthed the card around the clock (928 in a day)
+         * even with nothing to say.
+         */
+        const val RECLAIM_SPACING_MS = 60_000L
+
+        /**
+         * The card's clock heartbeat (2/12): with no real frame, the elapsed
+         * seconds may move the render at most once a minute — the bare 3 s
+         * tick was 20 writes/min against a ~20/min chat line.
+         */
+        const val CARD_CLOCK_HEARTBEAT_MS = 60_000L
+
+        /** A progress ping is a NEW message: one a minute, max (the 5 s tick was 12/min). */
+        const val PING_MIN_GAP_MS = 60_000L
 
         /** A blocked birth retries every ~30s (10 ticks × 3s), not every tick. */
         const val BIRTH_RETRY_TICKS = 10

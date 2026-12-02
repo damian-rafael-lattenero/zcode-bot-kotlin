@@ -95,13 +95,18 @@ class Sender(
             }
             if (mid != null) lastPh.note(mid) // F84b: the ll floats under the newest
             SendResult.Sent(mid)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: CircuitBreakerOpen) {
             // Telegram/network is down and the breaker says so — the outbox
             // holds the message; getUpdates is the half-open probe
             logger.warn { "sendMessage: breaker OPEN — to the outbox" }
             park(aOutbox, text, notify)
+        } catch (e: WriteBudgetExceeded) {
+            // OUR wall, not Telegram's no (2/12): a skip that parks — the
+            // drain replays it when the per-chat window has room again
+            park(aOutbox, text, notify)
         } catch (e: Throwable) {
-            if (e is CancellationException) throw e
             retryAfterOf(e)?.let { cooldown.extend(it) }
             logger.warn { "sendMessage failed (final): ${e.message}" }
             park(aOutbox, text, notify)
@@ -132,7 +137,14 @@ class Sender(
      * re-queues the REST untouched (they would all park into `remaining`
      * anyway — one cooldown read, no loop theater).
      */
+    // one guard per early exit (the window, the empty/held queue) — the drain's own shape
+    @Suppress("ReturnCount")
     suspend fun outboxFlush(cfg: TgConfig, pause: suspend () -> Unit = { delay(FLUSH_PAUSE_S) }): Int {
+        // A 429 window is a CHAT ban: walking the pile inside it parks every
+        // item and re-writes the file (2/12: 2,467 park loops in one
+        // afternoon, zero requests). The window's expiry IS the resume
+        // signal — the first flush after it does the work.
+        if (cooldown.active()) return 0
         val taken = outbox.takeAll() ?: return 0
         var ok = 0
         val remaining = mutableListOf<dev.lattenero.bot.contracts.OutboxItem>()
@@ -140,8 +152,13 @@ class Sender(
             if (index > 0) pause() // the burst guard: sustained, never back-to-back
             // the item's OWN voice (24/11): the parked text replays with the
             // loudness it was sent with — a 🔔 must buzz on the drain too
-            when (send(cfg, item.text, loud = item.loud, aOutbox = false)) {
-                is SendResult.Sent -> ok++
+            // the verdict decides whether the walk continues: ONE break,
+            // never a second jump per branch
+            val keepWalking = when (send(cfg, item.text, loud = item.loud, aOutbox = false)) {
+                is SendResult.Sent -> {
+                    ok++
+                    true
+                }
 
                 // THE POISON CAP (2/11): a message Telegram REJECTS forever
                 // (the /steer <texto> 400 — a raw HTML tag in the copy) used
@@ -162,19 +179,29 @@ class Sender(
                     } else {
                         remaining.add(bumped)
                     }
-                    if (cooldown.active()) {
-                        // a 429 opened the window mid-drain — the rest would
-                        // all park; re-queue them untouched and stop (a lone
-                        // 4xx does NOT stop the drain: the rest still go out
-                        // — Python's semantics)
-                        remaining.addAll(taken.drop(index + 1))
-                        break
-                    }
+                    // a 429 opened the window mid-drain: the rest would all
+                    // park — re-queue them untouched and stop (a lone 4xx
+                    // does NOT stop the drain: the rest still go out)
+                    !cooldown.active()
                 }
 
-                // an outage park (cooldown/breaker): NOT the item's fault —
-                // re-queue untouched, zero attempts burned
-                SendResult.Parked, SendResult.NotConfigured -> remaining.add(item)
+                // an outage park (budget/breaker): NOT the item's fault —
+                // re-queue untouched, zero attempts burned. The FIRST park
+                // means the window is shut for the whole pile: stop here,
+                // never walk the rest at a pause each just to hear the same no
+                SendResult.Parked -> {
+                    remaining.add(item)
+                    false
+                }
+
+                SendResult.NotConfigured -> {
+                    remaining.add(item)
+                    true
+                }
+            }
+            if (!keepWalking) {
+                remaining.addAll(taken.drop(index + 1))
+                break
             }
         }
         outbox.putBack(remaining)
@@ -209,7 +236,11 @@ class Sender(
         /** The dropped-poison log preview (code points, the render's own cap helper). */
         private const val POISON_LOG_PREVIEW = 120
 
-        /** 1 msg/s is Telegram's per-chat sustained line — the flush rides it exactly. */
-        private val FLUSH_PAUSE_S = 1.seconds
+        /**
+         * 4 s = 15 messages/min: UNDER the per-chat ~20/min line, with room
+         * for the card and the answers. 1/s (the old value) re-tripped the
+         * flood the instant a window lifted (29/10's ratchet to hours).
+         */
+        private val FLUSH_PAUSE_S = 4.seconds
     }
 }

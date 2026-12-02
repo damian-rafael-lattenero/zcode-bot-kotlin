@@ -158,24 +158,35 @@ class LiveTelegram(
     }
 
     /** The degradation: the same voice as an HTML blockquote (every client's violet). */
-    @Suppress("TooGenericExceptionCaught") // the live view never raises (Python's bare except)
-    private suspend fun fallbackQuote(cfg: TgConfig, blocks: List<JsonObject>, markup: JsonObject?): Long? = try {
-        val text = blocks.joinToString("\n\n") { block ->
-            val body = block["text"]?.let { it as? JsonPrimitive }?.content ?: ""
-            when (block["type"]?.let { it as? JsonPrimitive }?.content) {
-                "pre" -> "<pre>${PyText.esc(body)}</pre>"
-                "paragraph" -> PyText.esc(body) // normal text, no container
-                "expandable_blockquote" -> "<blockquote expandable>${PyText.esc(body)}</blockquote>"
-                else -> "<blockquote>${PyText.esc(body)}</blockquote>"
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // one exit per leg (window, blank, call)
+    private suspend fun fallbackQuote(cfg: TgConfig, blocks: List<JsonObject>, markup: JsonObject?): Long? {
+        // A 429 WINDOW IS THE CHAT'S BAN (2/12): the fallback used to spend
+        // the second request the rejection just warned about — the rich
+        // attempt 400'd, the fallback 429'd, the window was already open.
+        // While it lasts the fallback skips itself; its own 429 widens.
+        if (cooldown.active()) return null
+        return try {
+            val text = blocks.joinToString("\n\n") { block ->
+                val body = block["text"]?.let { it as? JsonPrimitive }?.content ?: ""
+                when (block["type"]?.let { it as? JsonPrimitive }?.content) {
+                    "pre" -> "<pre>${PyText.esc(body)}</pre>"
+                    "paragraph" -> PyText.esc(body) // normal text, no container
+                    "expandable_blockquote" -> "<blockquote expandable>${PyText.esc(body)}</blockquote>"
+                    else -> "<blockquote>${PyText.esc(body)}</blockquote>"
+                }
             }
+            if (text.isBlank()) return null // never post an empty body (the 400 is not a send)
+            messageIdOf(api.call("sendMessage", SendRequest.compose(cfg, text, loud = false, markup = markup)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: TgHttpException) {
+            retryAfterOf(e)?.let { cooldown.extend(it) }
+            logger.warn { "violet fallback failed: ${e.message}" }
+            null
+        } catch (e: Exception) {
+            logger.warn { "violet fallback failed: ${e.message}" }
+            null
         }
-        if (text.isBlank()) return null // never post an empty body (the 400 is not a send)
-        messageIdOf(api.call("sendMessage", SendRequest.compose(cfg, text, loud = false, markup = markup)))
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        logger.warn { "violet fallback failed: ${e.message}" }
-        null
     }
 
     /**
@@ -341,13 +352,14 @@ class LiveTelegram(
      * order is delete → feed → re-birth (the owner's rule: the thinking
      * box is ALWAYS the last message — a card born first would be buried
      * by the feed), so a lost delete leaves a stale corpse ABOVE the
-     * re-born card until the next swap eats it — noisy, never lying. A
-     * delete is not a message send: the cooldown does not gate it, but a
-     * 429 still widens the window.
+     * re-born card until the next swap eats it — noisy, never lying.
+     * A DELETE IS A WRITE (2/12: flood control counts deletes too): inside
+     * a 429 window it skips itself, and its own 429 widens the window.
      */
-    @Suppress("TooGenericExceptionCaught") // the live view never raises (Python's bare except)
+    @Suppress("TooGenericExceptionCaught", "ReturnCount") // the id guard, the window, the call
     suspend fun delete(cfg: TgConfig, messageId: Long): Boolean {
         if (messageId <= 0) return false
+        if (cooldown.active()) return false
         return try {
             api.call("deleteMessage", DeleteRequest.compose(cfg, messageId))
             true

@@ -39,6 +39,12 @@ class TgApi(
     private val configProvider: () -> TgConfig,
     private val timeout: Duration = DEFAULT_TIMEOUT,
     engineFactory: HttpClientEngineFactory<*> = CIO,
+    /**
+     * THE CHAT'S WRITE BUDGET (2/12): one per bot throat. Every message
+     * write (send/edit/delete/upload) spends one slot; reads (getUpdates,
+     * getFile, getMe) never do — the poller long-poll must not starve.
+     */
+    private val writes: WriteBudget = WriteBudget(),
 ) : AutoCloseable {
 
     /** The connect bound — request timeouts never cover the connect phase. */
@@ -57,6 +63,9 @@ class TgApi(
 
     @Suppress("TooGenericExceptionCaught", "ThrowsCount") // every failure must pass the redactor — none flies raw
     suspend fun call(method: String, params: JsonObject = JsonObject(emptyMap())): JsonElement {
+        // THE BUDGET'S WALL (2/12): a full window refuses BEFORE the wire —
+        // the callers skip (renders) or park (notifications) the write
+        if (method in WRITE_METHODS && !writes.tryAcquire()) throw WriteBudgetExceeded()
         val cfg = configProvider()
         val url = "${cfg.apiBase}/bot${cfg.token}/$method"
         val resp = try {
@@ -140,6 +149,8 @@ class TgApi(
         fields: Map<String, String>,
         parts: List<Pair<String, File>>,
     ): JsonElement {
+        // uploads are writes too (sendDocument/sendPhoto/sendMediaGroup)
+        if (!writes.tryAcquire()) throw WriteBudgetExceeded()
         val cfg = configProvider()
         val url = "${cfg.apiBase}/bot${cfg.token}/$method"
         val resp = try {
@@ -181,6 +192,31 @@ class TgApi(
 
     companion object {
         val DEFAULT_TIMEOUT = 35.seconds
+
+        /**
+         * The Bot API methods that WRITE to a chat — flood control counts
+         * every one of them, edits and deletes included. Reads, the poller's
+         * long-poll, the menu registration and callback toasts stay free:
+         * gating them would starve the bot's own intake.
+         */
+        private val WRITE_METHODS = setOf(
+            "sendMessage",
+            "sendRichMessage",
+            "editMessageText",
+            "editMessageCaption",
+            "editMessageReplyMarkup",
+            "deleteMessage",
+            "sendPhoto",
+            "sendDocument",
+            "sendVoice",
+            "sendAudio",
+            "sendVideo",
+            "sendMediaGroup",
+            "forwardMessage",
+            "copyMessage",
+            "sendLocation",
+            "setMessageReaction",
+        )
     }
 }
 

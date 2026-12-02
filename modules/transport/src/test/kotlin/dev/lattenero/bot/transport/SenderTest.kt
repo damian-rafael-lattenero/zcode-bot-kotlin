@@ -334,9 +334,32 @@ class SenderTest {
             )
         }
         val requestsBefore = requests.size
-        val ok = s.outboxFlush(cfg, pause = {})
+        var pauses = 0
+        val ok = s.outboxFlush(cfg, pause = { pauses++ })
         assertEquals(0, ok)
         assertEquals(requestsBefore + 1, requests.size, "exactly ONE flush attempt — no hammering into the window")
+        assertEquals(0, pauses, "the first park stops the walk — the rest never even get a pause")
         assertEquals(listOf("primera", "segunda", "tercera"), parkedTexts(), "the whole pile back, in order")
+    }
+
+    @Test
+    fun outboxFlushHaltsWhileTheCooldownWindowIsOpen(): Unit = runTest {
+        // 2/12: the drain used to walk the whole pile inside an open window —
+        // a park log and a file rewrite per item, every flush (2,467 in one
+        // afternoon, zero requests). The window's expiry IS the resume signal.
+        behavior = { throw IOException("down") }
+        val s = sender()
+        s.send(cfg, "primera")
+        s.send(cfg, "segunda")
+        assertEquals(2, parkedTexts().size)
+        cooldownFile.createNewFile()
+        cooldownFile.setLastModified(System.currentTimeMillis() + 60_000)
+        val before = requests.size
+        var pauses = 0
+        assertEquals(0, s.outboxFlush(cfg, pause = { pauses++ }))
+        assertEquals(before, requests.size, "no request inside the window")
+        assertEquals(0, pauses, "no item is walked — the expiry resumes the drain")
+        assertEquals(listOf("primera", "segunda"), parkedTexts(), "the pile stays whole")
+        Unit
     }
 }
