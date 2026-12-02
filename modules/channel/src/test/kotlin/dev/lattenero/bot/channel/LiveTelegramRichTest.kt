@@ -16,8 +16,10 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -65,9 +67,34 @@ class LiveTelegramRichTest {
     }
 
     @Test
-    fun aRejectedRichSendAnswersNullSoTheCallerFallsBack() = runTest {
+    fun aRejectedRichSendAnswersNullSoTheCallerFallsBack(): Unit = runTest {
         val tg = telegram(HttpStatusCode.BadRequest, """{"ok":false,"error_code":400,"description":"bad"}""")
         assertNull(tg.sendRichHtml(cfg, "x"), "a rejection is null, never a silent second dialect")
+        Unit
+    }
+
+    @Test
+    fun anEmptyBlockListNeverReachesTheWire(): Unit = runTest {
+        val tg = telegram(HttpStatusCode.OK, """{"ok":true,"result":{"message_id":99}}""")
+        assertNull(tg.sendRich(cfg, emptyList()), "no blocks = no message")
+        assertTrue(seen.isEmpty(), "the empty body must not burn a RICH_MESSAGE_CONTENT_REQUIRED 400")
+        Unit
+    }
+
+    @Test
+    fun aBlankBlockNeverPostsAnEmptyQuoteFallback(): Unit = runTest {
+        val api = TgApi({ cfg }, engineFactory = engine { req ->
+            seen.add(req)
+            respond(
+                """{"ok":false,"error_code":400,"description":"RICH_MESSAGE_CONTENT_REQUIRED"}""",
+                HttpStatusCode.BadRequest,
+            )
+        })
+        val tg = LiveTelegram(api, Cooldown(readFile = { null }))
+        val blanks = listOf(buildJsonObject { put("type", "paragraph"); put("text", "") })
+        assertNull(tg.sendRich(cfg, blanks))
+        assertEquals(1, seen.size, "only the rich attempt — the empty quote must never 400 too")
+        Unit
     }
 
     @Test

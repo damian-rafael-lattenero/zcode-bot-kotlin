@@ -142,6 +142,11 @@ class LiveTelegram(
     @Suppress("TooGenericExceptionCaught", "ReturnCount") // the live view never raises; one exit per leg
     suspend fun sendRich(cfg: TgConfig, blocks: List<JsonObject>, markup: JsonObject? = null): Long? {
         if (cooldown.active()) return null
+        // AN EMPTY BODY IS NOT A MESSAGE (2/12): Telegram answers
+        // RICH_MESSAGE_CONTENT_REQUIRED, the quote fallback then 400s on the
+        // empty text — two wasted calls per blank chunk (899 in one day,
+        // against the chat's flood budget)
+        if (blocks.isEmpty()) return null
         return try {
             messageIdOf(api.call("sendRichMessage", RichVoice.compose(cfg, blocks, markup)))
         } catch (e: CancellationException) {
@@ -164,6 +169,7 @@ class LiveTelegram(
                 else -> "<blockquote>${PyText.esc(body)}</blockquote>"
             }
         }
+        if (text.isBlank()) return null // never post an empty body (the 400 is not a send)
         messageIdOf(api.call("sendMessage", SendRequest.compose(cfg, text, loud = false, markup = markup)))
     } catch (e: CancellationException) {
         throw e
