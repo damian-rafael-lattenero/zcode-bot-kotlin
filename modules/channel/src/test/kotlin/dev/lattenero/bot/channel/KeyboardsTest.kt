@@ -152,10 +152,11 @@ class KeyboardsTest {
     }
 
     @Test
-    fun liveCardLeadsWithTheGeneralDemoteThenOneMoonPerOpenLane() {
-        // THE LIVE CARD: the general 🌙 turn demote first (bgd:$sid), then
-        // one 🌙 per running dispatch lane (bgc:<toolId tail>). A CLOSED
-        // lane earns no lane row (nothing left to demote).
+    fun liveCardIsOnlyOneMoonPerOpenLane() {
+        // THE LIVE CARD: ONE 🌙 row per running dispatch lane — the
+        // per-lane demote (bgc:) rides the toolId's shared tail; a CLOSED
+        // lane earns no row (nothing left to demote). Backgrounding is a
+        // per-command/tool/agent action, so no whole-turn row is rendered.
         val open = ToolLive(
             toolId = "toolu_open1234567890",
             name = "Task",
@@ -175,20 +176,14 @@ class KeyboardsTest {
             "the running live card keyboard",
         )
         val rows = rowsOf(keyboard)
-        assertEquals(2, rows.size, "the general row plus the OPEN lane; the closed lane is no row at all")
-        assertEquals(
-            listOf("🌙 Go to background" to "bgd:ses_live"),
-            rows[0],
-            "the whole-turn demote is the first row",
-        )
+        assertEquals(1, rows.size, "only the OPEN lane; the closed lane is no row at all")
         assertEquals(
             listOf("🌙 root-cause hunter" to "bgc:" + open.toolId.takeLast(Keyboards.LANE_TAIL)),
-            rows[1],
+            rows[0],
             "one 🌙 per open lane, the toolId tail as the address",
         )
-        // both datas are tiny — the 64-byte law never even breathes
+        // the lane's data is tiny — the 64-byte law never even breathes
         assertTrue(Keyboards.callbackDataValid(rows[0].single().second))
-        assertTrue(Keyboards.callbackDataValid(rows[1].single().second))
     }
 
     @Test
@@ -198,29 +193,17 @@ class KeyboardsTest {
     }
 
     @Test
-    fun liveCardWithoutOpenLanesKeepsTheGeneralDemote() {
-        // a running card with no open dispatch lane still earns the
-        // general 🌙 row; a closed lane alone changes nothing
-        val noLanes = assertNotNull(
-            Keyboards.liveCard("ses_live", emptyList()),
-            "the general row with no open lanes",
-        )
-        assertEquals(
-            listOf(listOf("🌙 Go to background" to "bgd:ses_live")),
-            rowsOf(noLanes),
-            "no open lanes → the general row alone",
-        )
-        val closedOnly = assertNotNull(
+    fun liveCardWithoutOpenLanesIsNoKeyboardAtAll() {
+        // no open lanes → no keyboard at all (an empty keyboard is
+        // decoration, not an honest tap surface); a closed lane alone is
+        // the same silence — nothing is left to demote, and the whole-turn
+        // demote is not a button this bot renders
+        assertNull(Keyboards.liveCard("ses_live", emptyList()))
+        assertNull(
             Keyboards.liveCard(
                 "ses_live",
                 listOf(ToolLive(toolId = "toolu_closed", name = "Agent", openedAtMs = 1, status = "completed")),
             ),
-            "the general row with only a closed lane",
-        )
-        assertEquals(
-            listOf(listOf("🌙 Go to background" to "bgd:ses_live")),
-            rowsOf(closedOnly),
-            "a closed lane earns no lane row — the general row remains",
         )
     }
 
@@ -398,10 +381,7 @@ class KeyboardsTest {
             if ("🚀" in text) assertTrue(data.startsWith("ql:"), "🚀 launches a parked text: $data")
             if (text.startsWith("⚡")) assertTrue(data.startsWith("intr:"), "⚡ interrupts: $data")
             if (text.startsWith("🌙")) {
-                assertTrue(
-                    data.startsWith("bgd:") || data.startsWith("bgc:"),
-                    "🌙 demotes a turn (bgd:) or one lane (bgc:), nothing else: $data",
-                )
+                assertTrue(data.startsWith("bgc:"), "🌙 demotes one lane (bgc:), nothing else: $data")
             }
             if (text.startsWith("🟢")) assertTrue(data.startsWith("t:"), "🟢 rows attach tasks: $data")
             if (text.startsWith("🔵")) assertTrue(data.startsWith("sn:"), "🔵 rows open the detail card: $data")

@@ -409,8 +409,10 @@ class BotCommands(
     private suspend fun routeCallback(data: String, updateId: Long): BotReply? = when {
         data.startsWith("intr:") -> interruptNow(data.removePrefix("intr:"), updateId)
 
-        // the 🌙 demote (bgd:<sid>): the running turn goes to background —
-        // nothing is aborted, so it stays OUT of the destructive vocabulary
+        // the 🌙 turn demote (bgd:<sid>): a LEGACY tap kept for the cards
+        // already on the phone — no new card renders it (backgrounding is
+        // per lane). The turn goes to background, nothing is aborted, so
+        // it stays OUT of the destructive vocabulary
         data.startsWith("bgd:") -> backgroundNow(data.removePrefix("bgd:"))
 
         // the 🌙 LANE demote (bgc:<tail>): ONE Agent tool call goes to the
@@ -1265,9 +1267,11 @@ class BotCommands(
     }
 
     /**
-     * 🌙 — the live card's demote: the turn keeps running in background and
-     * its result still arrives when it seals; NOTHING is aborted (the fork
-     * never kills here). Every outcome is the honest one: the noop when the
+     * 🌙 — the LEGACY turn demote (`bgd:<sid>`, kept for cards already on
+     * the phone; no new card renders it — backgrounding is a per-lane
+     * action): the turn keeps running in background and its result still
+     * arrives when it seals; NOTHING is aborted (the fork never kills
+     * here). Every outcome is the honest one: the noop when the
      * conversation has no turn running (the fork's empty `backgrounded`),
      * the degraded line on a down channel, the host's verbatim error
      * otherwise — an old host's unknown_query speaks itself.
