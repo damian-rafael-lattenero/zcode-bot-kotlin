@@ -90,6 +90,17 @@ class FleetCommandsTest {
         assertEquals(emptyList(), FleetCommands.phoneArgv("audit-fp", emptyList()))
     }
 
+    @Test
+    fun theStopKillsByDefaultBecauseTheScriptOwnsTheDefault() {
+        // 3/12, the owner's law: the KILL is deploy-stop.nu's own default —
+        // the phone's bare tap and the Mac's bare verb send NO flag, so both
+        // surfaces kill the same way and the law lives in ONE place.
+        assertEquals(emptyList(), FleetCommands.callOf("/fleet_deploy_stop").argv)
+        assertEquals(emptyList(), FleetCommands.callOf("/fleet deploy-stop").argv)
+        // --dry-run is the only read-only spelling, and it rides verbatim
+        assertEquals(listOf("--dry-run"), FleetCommands.callOf("/fleet_deploy_stop --dry-run").argv)
+    }
+
     // ---- the deploy routing (the launchd lane) -------------------------------
 
     @Test
