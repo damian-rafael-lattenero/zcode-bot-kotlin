@@ -114,6 +114,10 @@ class FleetCommandsTest {
         assertNull(FleetCommands.deployTarget("/fleet_brain"))
         assertNull(FleetCommands.deployTarget("/fleet healthcheck"))
         assertNull(FleetCommands.deployTarget("/fleet_list"))
+        // 3/12: the STOP rides the runner (a short bootout), never the
+        // launchd deploy lane — its own hub script owns the kill
+        assertNull(FleetCommands.deployTarget("/fleet_deploy_stop"))
+        assertNull(FleetCommands.deployTarget("/fleet deploy-stop"))
     }
 
     // ---- the discovery parse -------------------------------------------------

@@ -131,6 +131,10 @@ class DeploySpawnTest {
         val e = assertFailsWith<IllegalStateException> { spawn.spawn() }
         assertContains(e.message.orEmpty(), "already RUNNING")
         assertContains(e.message.orEmpty(), DeploySpawn.JOB_LABEL)
+        // the escape hatch rides the honest answer (3/12): the phone hears
+        // where to look and how to clear it
+        assertContains(e.message.orEmpty(), "/fleet_deploy_status")
+        assertContains(e.message.orEmpty(), "/fleet_deploy_stop")
         // NOTHING touched launchd beyond the pre-check: no bootout, no bootstrap
         assertEquals(0, calls.count { it.first() == "bootout" })
         assertEquals(0, calls.count { it.first() == "bootstrap" })
@@ -200,6 +204,38 @@ class DeploySpawnTest {
         assertEquals(0, calls.count { it.first() == "bootout" })
         assertEquals(0, calls.count { it.first() == "bootstrap" })
     }
+
+    // 2026-12-03 — THE DURABLE BUSY PROBE (the flow's time-based slot asks
+    // the job itself): the SAME ladder the spawn guard reads, exposed as a
+    // boolean so a finished or killed job frees its target at once.
+
+    @Test
+    fun theBusyProbeReadsTheSameLadderTheGuardReads(): Unit {
+        // running = busy, whatever the log says
+        assertTrue(probe("state = running").busy())
+        // a fresh log with NO exit receipt = mid-build (the 4/11 lie)
+        log.parentFile?.mkdirs()
+        log.writeText("[fork] building... 42%\n")
+        assertTrue(probe("state = not running").busy())
+        // the exit receipt OUTRANKS the fresh log (the 10/11 false positive)
+        assertFalse(probe("state = not running\nlast exit code = 0").busy())
+        // never ran and no log = free
+        log.delete()
+        assertFalse(probe("state = not running").busy())
+    }
+
+    private fun probe(printText: String) = DeploySpawn(
+        script,
+        log,
+        plist,
+        uid = "501",
+        javaHome = "/jdk-25",
+        home = "/Users/fake",
+        launchctl = Launchctl { args ->
+            if (args.first() == "print") LaunchctlResult(0, printText) else LaunchctlResult(0, "")
+        },
+        beat = {},
+    )
 
     // 2026-11-04 hardening v3 — the BOOTOUT has its own ladder: a wedged
     // label (error 5) clears itself seconds later; two taps in a row wedged

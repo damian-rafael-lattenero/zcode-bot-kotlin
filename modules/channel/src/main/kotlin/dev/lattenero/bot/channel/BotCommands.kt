@@ -4205,6 +4205,7 @@ class BotCommands(
             MenuCommand("fleet_brain", "asks the RAG: /fleet brain «question»"),
             MenuCommand("fleet_fleet_errors", "fresh fleet errors · «--since 2h»"),
             MenuCommand("fleet_deploy_status", "how each deploy ended and its pid"),
+            MenuCommand("fleet_deploy_stop", "kills the four deploy jobs · «--dry-run» = read only"),
             MenuCommand("fleet_deploy_brain", "brain deploy (launchd)"),
             MenuCommand("fleet_deploy_bot", "bot deploy (launchd)"),
             MenuCommand("fleet_deploy_all", "the four legs, in their order"),

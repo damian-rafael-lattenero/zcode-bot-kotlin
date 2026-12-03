@@ -32,11 +32,16 @@ class DeployFlowTest {
         var announceLands: Long? = 101L,
         private val spawnThrows: Exception? = null,
         private val editWorks: Boolean = true,
+        /** THE DURABLE JOB STATE: a spent slot's job is running by default. */
+        private val durableBusy: Boolean = true,
+        /** The pre-wave kill's verdict (false = a label survived). */
+        private val clearWorks: Boolean = true,
     ) {
         val spoken = mutableListOf<Triple<String, Boolean, JsonObject?>>()
         val events = mutableListOf<String>() // the ORDER's witness: "edit"/"say"/"spawn" interleave
         val spawnedTargets = mutableListOf<Target>()
         val edits = mutableListOf<Triple<Long, String, JsonObject?>>()
+        var clearCalls = 0
 
         val say: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
             spoken.add(Triple(text, loud, markup))
@@ -55,6 +60,14 @@ class DeployFlowTest {
             spawnThrows?.let { throw it }
             spawnedTargets += target
         }
+
+        val busy: suspend (Target) -> Boolean = { durableBusy }
+
+        val clearInFlight: suspend () -> Boolean = {
+            clearCalls += 1
+            events.add("clear")
+            clearWorks
+        }
     }
 
     private fun flow(rig: Rig, owner: Long? = OWNER): DeployFlow =
@@ -63,6 +76,8 @@ class DeployFlowTest {
             say = rig.say,
             edit = rig.edit,
             spawn = rig.spawn,
+            busy = rig.busy,
+            clearInFlight = rig.clearInFlight,
             ownerUserId = { owner },
         )
 
@@ -173,10 +188,14 @@ class DeployFlowTest {
         // WhatsApp is a sibling of everything and joins last
         assertEquals(listOf(Target.FORK, Target.BRAIN, Target.BOT, Target.WHATSAPP), rig.spawnedTargets)
         assertEquals(DeployFlow.THE_ANNOUNCE_ALL, rig.spoken[0].first)
-        assertEquals("spawn:FORK", rig.events[1])
-        assertEquals("spawn:BRAIN", rig.events[2])
-        assertEquals("spawn:BOT", rig.events[3])
-        assertEquals("spawn:WHATSAPP", rig.events[4])
+        // THE KILL RIDES BETWEEN THE ANNOUNCE AND THE WAVE (3/12): the
+        // phone hears the door before anything dies, and the four spawn in
+        // the survival order after the in-flight jobs are cleared
+        assertEquals("clear", rig.events[1])
+        assertEquals("spawn:FORK", rig.events[2])
+        assertEquals("spawn:BRAIN", rig.events[3])
+        assertEquals("spawn:BOT", rig.events[4])
+        assertEquals("spawn:WHATSAPP", rig.events[5])
     }
 
     @Test
@@ -341,6 +360,8 @@ class DeployFlowTest {
                 101L
             },
             spawn = { },
+            busy = { false },
+            clearInFlight = { true },
             ownerUserId = { OWNER },
         )
         f.onText("", OWNER)
@@ -350,6 +371,75 @@ class DeployFlowTest {
         assertTrue("<th>Target</th>" in richBodies.single(), richBodies.single())
         assertEquals(listOf(DeployFlow.TARGETS_CARD), plainBodies, "the plain twin rides along, byte for byte")
         assertEquals(0, sayCalls.size, "the pair owns the ladder — say is never a second post")
+    }
+
+    // 2026-12-03 — THE DURABLE JOB STATE: the 20-min slot is a fast path, not
+    // the truth. A target whose job ended (or was killed with
+    // `fleet deploy-stop`) launches again AT ONCE; only a running job refuses.
+
+    @Test
+    fun aSpentTargetWhoseJobEndedLaunchesAgainAtOnce(): Unit = runTest {
+        val rig = Rig(durableBusy = false)
+        val f = flow(rig)
+        f.onTap("bot", OWNER)
+        f.onTap("bot", OWNER) // the slot is spent, the JOB is gone
+        assertEquals(listOf(Target.BOT, Target.BOT), rig.spawnedTargets)
+    }
+
+    @Test
+    fun aSpentTargetWhoseJobStillRunsIsRefused(): Unit = runTest {
+        val rig = Rig(durableBusy = true)
+        val f = flow(rig)
+        f.onTap("bot", OWNER)
+        f.onTap("bot", OWNER)
+        assertEquals(listOf(Target.BOT), rig.spawnedTargets, "one job, one launch")
+        assertEquals(DeployFlow.IN_FLIGHT, rig.spoken.last().first)
+    }
+
+    // 2026-12-03 — THE OWNER'S FORCE-BY-DEFAULT LAW: deploy-all kills what is
+    // in flight BEFORE it arms its four jobs, through the same kill
+    // `fleet deploy-stop` runs. The announce flies first (the phone hears it
+    // before anything dies), the kill next, then the wave.
+
+    @Test
+    fun deployAllClearsInFlightBeforeItsWave(): Unit = runTest {
+        val rig = Rig()
+        val f = flow(rig)
+        f.onTap("all", OWNER)
+        assertEquals(1, rig.clearCalls)
+        assertEquals("say", rig.events[0].substringBefore(':'))
+        assertEquals("clear", rig.events[1])
+        assertEquals("spawn:FORK", rig.events[2])
+        assertEquals(listOf(Target.FORK, Target.BRAIN, Target.BOT, Target.WHATSAPP), rig.spawnedTargets)
+    }
+
+    @Test
+    fun aSingleTargetNeverRunsTheWaveKill(): Unit = runTest {
+        val rig = Rig()
+        val f = flow(rig)
+        f.onTap("fork", OWNER)
+        assertEquals(0, rig.clearCalls, "the kill is the ALL wave's law — siblings are never touched")
+    }
+
+    @Test
+    fun aSpentAllSlotStillLaunchesBecauseAllClears(): Unit = runTest {
+        // the slot says InFlight after a landed wave; ALL's own law is to
+        // clear and relaunch (the owner's 3/12 force-by-default)
+        val rig = Rig()
+        val f = flow(rig)
+        f.onTap("all", OWNER)
+        f.onTap("all", OWNER)
+        assertEquals(2, rig.clearCalls)
+        assertEquals(2, rig.spawnedTargets.count { it == Target.FORK })
+    }
+
+    @Test
+    fun aFailedClearDoesNotBlockTheWaveTheSpawnGuardDecides(): Unit = runTest {
+        val rig = Rig(clearWorks = false)
+        val f = flow(rig)
+        f.onTap("all", OWNER)
+        assertEquals(1, rig.clearCalls)
+        assertEquals(4, rig.spawnedTargets.size, "a failed kill is logged; the spawn guard is the last word")
     }
 
     private companion object {

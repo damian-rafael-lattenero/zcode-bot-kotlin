@@ -69,10 +69,11 @@ class DeploySpawn(
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
 
-    /** The honest busy answer — both detectors name what they saw. */
+    /** The honest busy answer — both detectors name what they saw, and the escape hatch rides it. */
     private fun busyMessage(): String =
         "the deploy job $label is already RUNNING — a deploy is in flight (launchd says so, " +
-            "or its log is still alive); wait for it to end (the fork takes ~15 min) and tap again"
+            "or its log is still alive); /fleet_deploy_status shows its progress, " +
+            "/fleet_deploy_stop kills it (and deploy-all clears it on its own)"
 
     /** The job's own log is being written RIGHT NOW: a mid-build deploy job. */
     private fun jobLogAlive(): Boolean =
@@ -96,14 +97,24 @@ class DeploySpawn(
      * 4. otherwise — not busy (wedged/never-run; the caller's self-heal
      *    takes it from here).
      */
-    private fun refuseIfBusy(printText: String) {
-        when {
-            printText.contains(JOB_RUNNING_MARK) ->
-                throw IllegalStateException(busyMessage())
-            printText.contains(LAST_EXIT_MARK) -> return
-            jobLogAlive() -> throw IllegalStateException(busyMessage())
-        }
+    private fun isBusy(printText: String): Boolean = when {
+        printText.contains(JOB_RUNNING_MARK) -> true
+        printText.contains(LAST_EXIT_MARK) -> false
+        else -> jobLogAlive()
     }
+
+    private fun refuseIfBusy(printText: String) {
+        if (isBusy(printText)) throw IllegalStateException(busyMessage())
+    }
+
+    /**
+     * THE DURABLE BUSY ANSWER — the same ladder [refuseIfBusy] reads, for
+     * callers OUTSIDE the spawn: the flow's in-process slot is time-based
+     * (20 min), and a target whose job already ended — or was killed with
+     * `fleet deploy-stop` — must be free NOW, never after a window.
+     */
+    fun busy(): Boolean =
+        isBusy(launchctl.run(listOf("print", "${domain()}/$label")).text)
 
     /**
      * The ladder's honest exit: refuse a RUNNING job (busy — never

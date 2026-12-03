@@ -41,13 +41,14 @@ private val logger = KotlinLogging.logger {}
  * door fires immediately, and the card's BUTTON ROW DIES (the edit strips
  * the keyboard, marking the chosen row «▶️ in flight»). The confirm cards,
  * the go/no row, the expiry and the arm are all retired. After a launch
- * that lands, THAT target is refused («a deploy is already in flight») until
- * the rearm window — per-target and time-bounded (the owner's 10/11 fix:
- * the old global process-lifetime flag let ONE WhatsApp deploy lock every
- * target for 30+ minutes) — and the spawn edge's busy-guard is the durable
- * one. The fork deploy does NOT touch this daemon; ALL is fork FIRST,
- * because a sibling job survives the bootout (the spawn order is the
- * survival law, not a style choice).
+ * that lands, THAT target is refused («a deploy is already in flight»)
+ * while its launchd job runs — the time window is only the in-process slot,
+ * the job's own state is the truth ([busy]) — and an ALL wave first KILLS
+ * whatever is in flight (the owner's 3/12 law: deploy-all clears on its
+ * own), through the same kill `fleet deploy-stop` runs. The spawn edge's
+ * busy-guard is the durable backstop either way. The fork deploy does NOT
+ * touch this daemon; ALL is fork FIRST, because a sibling job survives the
+ * bootout (the spawn order is the survival law, not a style choice).
  */
 class DeployFlow(
     private val machine: DeployCommand,
@@ -67,6 +68,21 @@ class DeployFlow(
      */
     private val edit: (suspend (Long, String, JsonObject?) -> Boolean)? = null,
     private val spawn: suspend (Target) -> Unit,
+    /**
+     * THE DURABLE JOB STATE (3/12): is the target's launchd job really
+     * running? The in-process slot is time-based (20 min); this answers the
+     * truth — a job that ended (or a `fleet deploy-stop` kill) frees the
+     * target at once, and a running job still refuses.
+     */
+    private val busy: suspend (Target) -> Boolean,
+    /**
+     * THE PRE-WAVE KILL (the owner's 3/12 law: deploy-all clears on its
+     * own): before an ALL wave, bootout whatever deploy job is in flight —
+     * the same kill `fleet deploy-stop` runs (ONE implementation; the
+     * wiring invokes the hub script). False = the kill did not clear every
+     * label; the spawn edge's busy guard is still the last word.
+     */
+    private val clearInFlight: suspend () -> Boolean,
     /** The config's owner, read PER USE (the config cadence); null = nobody fires. */
     private val ownerUserId: () -> Long?,
 ) {
@@ -100,7 +116,13 @@ class DeployFlow(
         }
         when (val verdict = machine.confirm(target, fromId, ownerUserId())) {
             is Verdict.Confirmed -> launch(verdict.target)
-            Verdict.InFlight -> say(IN_FLIGHT, false, null)
+            // THE SLOT IS TIME-BASED, THE JOB IS THE TRUTH (3/12): ALL goes
+            // through (its launch clears whatever is in flight); a single
+            // target launches when its job already ended — a `fleet
+            // deploy-stop` kill frees it at once — and refuses only while
+            // the job really runs.
+            Verdict.InFlight ->
+                if (target == Target.ALL || !busy(target)) launch(target) else say(IN_FLIGHT, false, null)
             Verdict.NotOwner -> say(NOT_OWNER, true, null)
         }
     }
@@ -143,6 +165,14 @@ class DeployFlow(
             logger.warn { "deploy($target): the announce did NOT land — spawn REFUSED (no blind restarts)" }
             say(ANNOUNCE_FAILED, true, null)
             return
+        }
+        // THE ALL WAVE CLEARS FIRST (3/12, the owner's law: deploy-all is
+        // force by default): whatever deploy job is in flight dies before
+        // the four are armed — the same kill `fleet deploy-stop` runs. A
+        // failed kill is not silent: the log names it, and the spawn guard
+        // is the last word.
+        if (target == Target.ALL && !clearInFlight()) {
+            logger.warn { "deploy(ALL): the pre-wave kill did not clear every label — the spawn guard decides" }
         }
         try {
             // ALL splits HERE, in the door: fork FIRST — its job must be armed
@@ -241,7 +271,8 @@ class DeployFlow(
                 "LaunchAgent restarts and verifies itself (never touches THIS daemon)\n" +
                 "🧠 <b>Brain (agent-brain)</b> — build (installDist + detekt) → install → the brain's " +
                 "LaunchAgent restarts (brief /brain and memory outage; the plugin reconnects on its own)\n" +
-                "🚀 <b>All</b> — fork FIRST, then brain, the daemon and the WhatsApp bot (sibling launchd jobs)"
+                "🚀 <b>All</b> — kills any deploy in flight, then fork FIRST, then brain, " +
+                    "the daemon and the WhatsApp bot (sibling launchd jobs)"
             )
 
         /**
@@ -275,8 +306,8 @@ class DeployFlow(
                         ),
                         listOf(
                             "🚀 All",
-                            "fork FIRST, then brain, the daemon and the WhatsApp bot " +
-                                "(sibling launchd jobs)",
+                            "kills any deploy in flight, then fork FIRST, then brain, the daemon " +
+                                "and the WhatsApp bot (sibling launchd jobs)",
                         ),
                     ),
                 )
@@ -289,11 +320,15 @@ class DeployFlow(
         const val FLOWN_BRAIN = "🧠 Brain (agent-brain) — ▶️ in flight"
         const val FLOWN_ALL = "🚀 All — ▶️ in flight (fork first)"
 
-        /** The in-flight refusal — THIS target flew; its own slot rearms itself. */
+        /**
+         * The in-flight refusal — the target's JOB still runs (the durable
+         * probe said so; the 20-min slot alone no longer refuses, so a
+         * killed or finished job frees its target at once).
+         */
         const val IN_FLIGHT = (
-            "🚀 A deploy of THAT target is already in flight — I will not launch another of the same. " +
-                "If the job is still running, the script itself refuses; wait for it to end " +
-                "(the ~20 min rearm the slot)."
+            "🚀 A deploy of THAT target is already in flight — its launchd job is still running, " +
+                "so I will not launch another of the same. /fleet_deploy_status shows its progress; " +
+                "/fleet_deploy_stop kills it (deploy-all clears it on its own)."
             )
 
         /** The door's exact sentences — the phone hears them BEFORE any script can kill anything. */
@@ -328,7 +363,8 @@ class DeployFlow(
             )
 
         const val THE_ANNOUNCE_ALL = (
-            "🚀 Deploying ALL — first the fork, then brain, the daemon and the WhatsApp bot; back in a moment"
+            "🚀 Deploying ALL — I clear any deploy in flight first, then the fork, brain, the daemon " +
+                "and the WhatsApp bot; back in a moment"
             )
 
         const val SPAWNED = (

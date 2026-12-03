@@ -1168,6 +1168,37 @@ internal fun wireChannel(
                 )
             }
         },
+        // THE DURABLE JOB STATE (3/12): the flow's 20-min slot is a fast
+        // path; the launchd job is the truth. ALL = any leg still running
+        // (its wave clears them anyway).
+        busy = { target ->
+            when (target) {
+                DeployCommand.Target.BOT -> deployEdge.busy()
+                DeployCommand.Target.FORK -> forkDeployEdge.busy()
+                DeployCommand.Target.WHATSAPP -> whatsappDeployEdge.busy()
+                DeployCommand.Target.BRAIN -> brainDeployEdge.busy()
+                DeployCommand.Target.ALL ->
+                    listOf(forkDeployEdge, brainDeployEdge, deployEdge, whatsappDeployEdge).any { it.busy() }
+            }
+        },
+        // THE PRE-WAVE KILL (3/12, the owner: deploy-all clears on its own):
+        // the SAME hub script the phone and the terminal run — ONE kill
+        // implementation, never a second bootout ladder. False = it could
+        // not clear every label; the spawn guard still decides.
+        clearInFlight = {
+            val stopScript = File(System.getProperty("user.home"), "Scripts/scripts/deploy-stop.nu")
+            when (
+                val run = NuScriptRunner.run(
+                    stopScript.absolutePath,
+                    emptyList(),
+                    File(File(cfg.homeDir, "logs"), "fleet-deploy-stop.log"),
+                )
+            ) {
+                is NuScriptRunner.Run.Ran -> run.exit == 0
+                NuScriptRunner.Run.TimedOut -> false
+                is NuScriptRunner.Run.Errored -> false
+            }
+        },
         edit = deployEdit,
         ownerUserId = { TgConfig.load(remote).ownerUserId },
     )
