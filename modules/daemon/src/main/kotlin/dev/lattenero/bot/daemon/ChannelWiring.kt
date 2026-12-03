@@ -9,6 +9,7 @@ import dev.lattenero.bot.channel.BotCommands
 import dev.lattenero.bot.channel.BotReply
 import dev.lattenero.bot.channel.BrainCommands
 import dev.lattenero.bot.channel.CarbonCard
+import dev.lattenero.bot.channel.CarbonDoc
 import dev.lattenero.bot.channel.CarbonText
 import dev.lattenero.bot.channel.ChannelClient
 import dev.lattenero.bot.channel.DeployCommand
@@ -453,6 +454,14 @@ internal fun wireChannel(
         lanes.api?.let { api ->
             CarbonLane(
                 press = PngPress(tmpDir = File(cfg.homeDir, "state")),
+                // THE DESIGNED PRESS (3/12): Chrome + Shiki render the card;
+                // a missing stack leaves silicon as the honest fallback
+                html = HtmlPress(
+                    node = HtmlPress.NODE,
+                    script = File(File(cfg.homeDir, HtmlPress.TOOL_DIR), HtmlPress.SCRIPT),
+                    chrome = HtmlPress.CHROME,
+                    tmpDir = File(cfg.homeDir, "state"),
+                ).takeIf { it.available() },
                 upload = { fields, file -> api.upload("sendPhoto", fields, "photo", file) },
                 uploadAlbum = { fields, files -> api.uploadAlbum("sendMediaGroup", fields, files) },
                 chatId = {
@@ -465,10 +474,10 @@ internal fun wireChannel(
         null
     }
     logger.info {
-        "carbon lane: " + if (carbonLane != null) {
-            "ON — born main-lane messages ride PNG cards"
-        } else {
-            "OFF (knob or no live api) — the text shapes stay"
+        "carbon lane: " + when {
+            carbonLane == null -> "OFF (knob or no live api) — the text shapes stay"
+            carbonLane.designed() -> "ON — designed cards (Chrome + Shiki) for born main-lane messages"
+            else -> "ON — silicon cards (Chrome/Shiki tools missing: install-carbon.nu) for born main-lane messages"
         }
     }
 
@@ -527,8 +536,13 @@ internal fun wireChannel(
      * failed — every caller then speaks its text leg, so the words arrive.
      */
     val carbonSay: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
-        if (carbonLane == null) null
-        else CarbonText.message(text)?.let { card -> carbonLane.send(card, loud, markup) }
+        if (carbonLane == null) {
+            null
+        } else {
+            CarbonText.message(text)?.let { doc ->
+                carbonLane.send(CarbonCard(doc, CarbonText.languageOf(doc)), loud, markup)
+            }
+        }
     }
 
     // the ONE speak path for everything the channel says: carbon first (the
@@ -1218,7 +1232,9 @@ internal fun wireChannel(
         speakImportantPlain = { text, markup -> mainSpeakPlain(text, false, markup) },
         // THE CARBON DIGEST (3/12): the turn's voice as ONE well-formed card;
         // null (knob off, render/upload failed) keeps the HTML pages below.
-        speakCarbon = { card, markup -> carbonLane?.send(card, loud = false, markup) },
+        speakCarbon = { doc, markup ->
+            carbonLane?.send(CarbonCard(doc, CarbonText.languageOf(doc)), loud = false, markup)
+        },
         pngShots = pngShots,
         pngShotOf = { lane -> ToolBox.pngShot(lane) },
     )
@@ -1483,7 +1499,7 @@ private fun buildLiveView(
     speakImportant: suspend (String, JsonObject?) -> Long? = { text, markup -> fireSpeak(text, false, markup) },
     speakImportantPlain: suspend (String, JsonObject?) -> Long? = speakPlain,
     /** THE CARBON DIGEST (3/12) — the voice as one PNG card; null = the HTML pages. */
-    speakCarbon: suspend (CarbonCard, JsonObject?) -> Long? = { _, _ -> null },
+    speakCarbon: suspend (CarbonDoc, JsonObject?) -> Long? = { _, _ -> null },
     /** THE 📸 DOOR (25/11) — the registry the buttons' ids point at; null = off. */
     pngShots: PngShots? = null,
     /** THE 📸 RECIPE for the non-box closes — the spectator's ToolBox owns the material. */

@@ -51,6 +51,18 @@ def main []: nothing -> nothing {
     let built: path = ($repo | path join "modules/daemon/build/install/daemon")
     ^/bin/cp -R $"($built)/." $"($dest)/"
 
+    # THE DESIGNED CARD's tools (3/12): render.mjs + Shiki under
+    # ~/.zcode/bot-kotlin/tools/carbon. LOUD but never fatal — a failed
+    # install leaves the silicon press as the honest fallback.
+    step "carbon tools (Chrome + Shiki card renderer)"
+    let carbon: record = (do { ^/Users/lattenero/.local/bin/nu-nightly ($repo | path join "scripts/install-carbon.nu") } | complete)
+    if $carbon.exit_code != 0 {
+        print -e $carbon.stderr
+        announce-loud "⚠️ <b>carbon tools NOT installed</b> — the bot paints silicon cards (the fallback); check the deploy log"
+    } else {
+        print ($carbon.stdout | str trim)
+    }
+
     # The healer is installed BEFORE the daemon's own restart: if the
     # bootstrap below ever fails, this is the job that brings it back.
     step "LaunchAgent com.zcode.bot-healer (the bot's own dead-man's switch)"

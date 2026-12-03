@@ -130,19 +130,39 @@ and answer, turn notifications, zconn's incidents and every command answer
   photo IS the message. Its buttons — the digest's 👍/👎 row — ride the
   LAST page; an album cannot carry a `reply_markup`, so a buttoned body
   sends that last page as its own photo and albums the rest.
-- **The card is a well-formed mono string** (`CarbonText`): `◆ DIGEST`
-  header + rule, `▸ Step N · after <tool>` labels, `● Answer`, fenced code
-  framed as `── lang ──` rails, and every table (nu box tables AND markdown
-  pipe tables, classic and rich HTML alike) rebuilt as one thin-bordered,
-  column-aligned box — numeric columns right-aligned.
-- **Emoji never reach the canvas.** Hack has no emoji glyphs and the Apple
-  Color Emoji fallback panics silicon (measured 3/12); emoji are dropped and
-  the card's own markers are glyphs Hack really has (`◆ ▸ ● ■ • →`). The
-  words carry the meaning.
-- **Same ceilings, no truncation.** Paging at `PAGE_LINES` 120 and the
-  2560-px photo cap hold; albums cap at 10 and chunk. A tap's 400-line cap
-  says «in the text above» — a born image has no text above, so the whole
-  body pages instead (`PngPress(capLines = false)`).
+- **The designed card (3/12, the owner: «like carbon, like markdown with
+  titles subtitles, colours, highlights»).** One typed document
+  (`CarbonDoc`: title, symbol, subtitle, badge, blocks) has TWO renderings:
+  - **Chrome + Shiki** — the beautiful path. `CarbonHtml` writes a
+    self-contained HTML page (teal gradient canvas, titled card, markdown
+    prose with bold/inline-code/links, real HTML tables with zebra rows and
+    numeric right-alignment, a language chip and line count over every code
+    block, colored diff rows, a footer); `render.mjs` highlights the code
+    with Shiki (`one-dark-pro`) and `HtmlPress` screenshots the exact card
+    through headless Chrome + CDP at 2× device pixels (1.5×, 1× only when
+    the photo ceilings refuse). Emoji render here — Chrome has the system
+    emoji font.
+  - **Silicon** — the fallback when node/Chrome/Shiki are missing: the same
+    document as a well-formed mono string (`CarbonText.plain`): `◆ DIGEST`
+    header + rule, `▸ Step N · after <tool>`, `● Answer`, `── lang ──`
+    rails, box tables. Emoji are dropped here (Hack has no emoji glyphs and
+    the Apple Color Emoji fallback panics silicon, measured 3/12).
+
+  The card's title is the digest's `Digest` + the turn title, and for a
+  message its first short line; a one-line message IS the title. Tables (nu
+  boxes and markdown pipes alike) become real tables. Nothing is wrapped up
+  front.
+- **Same ceilings, no truncation.** `CarbonPages` splits a document into
+  pages at ~3 200 CSS px (code cut by 40-line units, prose by paragraph,
+  a heading never dangles), each page keeping the title and a `N/M` mark;
+  albums cap at 10 and chunk. A tap's 400-line cap says «in the text above»
+  — a born image has no text above, so the whole body pages instead
+  (`PngPress(capLines = false)`).
+- **The tools** live under `~/.zcode/bot-kotlin/tools/carbon/` (`render.mjs`
+  + `shiki`, installed by `scripts/install-carbon.nu`, called by the bot
+  deploy); node and Chrome are absolute paths (launchd's PATH is narrow).
+  The daemon's boot line says whether the designed press or the silicon
+  fallback is live.
 - **The knob** is `carbon` in `daemon.json`, read once at boot, ON by the
   order (missing/garbage stays ON, loudly); SHADOW/DRY-RUN have no api and
   stay text. Every caller falls back to its text leg when the render or the

@@ -2,145 +2,207 @@ package dev.lattenero.bot.channel
 
 import dev.lattenero.bot.contracts.PyText
 
-/**
- * One born-as-image card: the well-formed monospace [text] plus the
- * grammar that paints it. A null [language] is the neutral `log` grammar —
- * the right face for a mixed card (measured 3/12); a code-only message
- * carries its real slug so the highlighter paints it.
- */
-data class CarbonCard(val text: String, val language: String? = null)
+/** A heading's own glyph vocabulary — the card's three ranks. */
+enum class CardHeading { STEP, ANSWER, SECTION }
 
 /**
- * THE CARBON CARD (the owner, 3/12: «every message … png carbon images, I
- * want to read them beautifully» [translated]): a born-as-image message is a
- * WELL-FORMED MONOSPACE STRING — headings, mono glyphs, aligned box tables,
- * fenced code framed as sections — and the edge paints it with silicon in
- * the owner's teal palette ([PngRender]). Pure: text in, text out; nothing
- * here touches silicon, disk or the network.
- *
- * The laws the card obeys:
- * - NO EMOJI ever reaches the canvas: Hack has no emoji glyphs and the
- *   Apple Color Emoji fallback panics silicon (measured 3/12), so emoji are
- *   dropped and the card's own markers are glyphs Hack really has
- *   (`◆ ▸ ● ● ■ •`). The words carry the meaning; the glyphs carry the shape.
- * - TABLES ARE BOXES: nu's `│ … │` tables and markdown pipe tables both
- *   become one thin-bordered, column-aligned box table. Alignment is the
- *   whole point — a table that wraps on a phone reads as noise.
- * - NO LINE IS WRAPPED and no line is dropped here: the image grows as wide
- *   as its longest line and the edge pages tall bodies (the 25/11 law).
- * - A PURE CODE MESSAGE keeps its real language for the highlighter; a
- *   mixed card rides the neutral `log` grammar (measured 3/12: the Kotlin
- *   grammar colours prose words at random; `log` leaves prose quiet and
- *   still colours numbers and strings).
+ * One block of a card, TYPED: the document is the truth both renderers
+ * paint — the designed HTML card ([CarbonHtml]) and the plain monospace
+ * fallback ([CarbonText.plain], silicon's canvas).
  */
-// The card's whole surface: digest, message, tables, shaping, the walk —
-// one home (the project's own TooManyFunctions pattern for render kernels).
+sealed interface CardBlock {
+    /** A step, the answer, or a section head. */
+    data class Heading(val text: String, val kind: CardHeading = CardHeading.STEP) : CardBlock
+
+    /** The voice's words — markdown lines (bullets, emphasis, inline code). */
+    data class Prose(val text: String) : CardBlock
+
+    /** A fenced body; [language] is the fence's slug (null = plain text). */
+    data class Code(val text: String, val language: String?) : CardBlock
+
+    /** The first row is the header. */
+    data class Table(val rows: List<List<String>>) : CardBlock
+}
+
+/**
+ * THE CARD's document (the owner, 3/12: «like markdown with titles
+ * subtitles, colours, highlights» [translated]): a title line, an optional
+ * subtitle and badge, and the typed blocks in order. Pure data — the HTML
+ * and the plain text are two renderings of THIS value.
+ */
+data class CarbonDoc(
+    val title: String?,
+    val symbol: String? = null,
+    val subtitle: String? = null,
+    val badge: String? = null,
+    val blocks: List<CardBlock> = emptyList(),
+)
+
+/** One card on its way to Telegram: the document plus silicon's language hint. */
+data class CarbonCard(val doc: CarbonDoc, val language: String? = null)
+
+/**
+ * THE CARBON CARD's content (the owner, 3/12). Two renderings share this
+ * parse:
+ * - [CarbonHtml] paints the designed card (title, subtitle, colored code,
+ *   real tables, emoji) through headless Chrome;
+ * - [plain] paints the monospace fallback for silicon (no Chrome, no node).
+ *
+ * The digest's structure: header (`◆ DIGEST · turn title`), each step
+ * labeled with the tool it followed, the trailing step marked as the
+ * answer; tables (nu boxes and markdown pipes) and fenced code become
+ * their own blocks. The message's structure comes from the HTML the bot
+ * already builds (classic or rich): prose, `<pre>` and `<table>`.
+ */
+// The card's whole surface: builders, the HTML walk, table/prose shaping and
+// the plain renderer — one home (the project's TooManyFunctions pattern for
+// render kernels).
 @Suppress("TooManyFunctions")
 object CarbonText {
 
-    /** The digest's first line. `◆` is a Hack glyph; emoji never reach the canvas. */
-    const val DIGEST_HEAD: String = "◆ DIGEST"
+    /** The digest's title. */
+    const val DIGEST_TITLE: String = "Digest"
 
-    /** The section rule width: wide enough to frame, narrow enough to read. */
+    /** The digest's mark — `◆` is a Hack glyph (the plain fallback). */
+    const val DIGEST_SYMBOL: String = "◆"
+
+    /** The plain fallback's section rule width. */
     const val RULE: Int = 64
 
-    /** A rule never shrinks under this many cols (a tiny label still gets a rail). */
     private const val RULE_MIN: Int = 48
-
-    /** One space on each side of a box-table cell. */
     private const val CELL_PAD: Int = 1
 
-    /**
-     * THE TURN'S DIGEST as one card: the header (`◆ DIGEST · title`), a rule,
-     * then every step labeled with the tool it followed and the trailing step
-     * marked as the answer — the same structure [TurnDigest] speaks, shaped
-     * for a canvas instead of a chat bubble.
-     */
-    fun digest(voice: TurnVoice, title: String?): CarbonCard {
-        val heading = listOfNotNull(
-            DIGEST_HEAD,
-            title?.let(::oneLine)?.takeIf { it.isNotEmpty() },
-        ).joinToString(" · ")
+    // ---- the builders -----------------------------------------------------
+
+    /** The turn's digest as a document. */
+    fun digest(voice: TurnVoice, title: String?): CarbonDoc {
         val total = voice.segments.size
-        val body = voice.segments.mapIndexed { index, segment ->
-            val chunks = RichVoice.splitFences(segment.text).mapNotNull { (isCode, language, chunk) ->
-                if (isCode) codeSection(language, chunk) else shapeProse(chunk)
-            }
+        val blocks = voice.segments.flatMapIndexed { index, segment ->
+            val label = labelOf(index, total, segment.afterTool)
             listOfNotNull(
-                labelOf(index, total, segment.afterTool).takeIf { it.isNotEmpty() },
-                chunks.joinToString("\n\n").takeIf { it.isNotBlank() },
-            ).joinToString("\n")
-        }.filter { it.isNotBlank() }.joinToString("\n\n")
-        val rule = "─".repeat(ruleFor(heading))
-        return CarbonCard(normalize("$heading\n$rule\n\n$body"), language = null)
+                label?.let { CardBlock.Heading(it, if (index == total - 1) CardHeading.ANSWER else CardHeading.STEP) },
+            ) + blocksOf(segment.text)
+        }
+        return CarbonDoc(
+            title = DIGEST_TITLE,
+            symbol = DIGEST_SYMBOL,
+            subtitle = title?.let(::oneLine)?.takeIf { it.isNotEmpty() },
+            blocks = blocks,
+        )
     }
 
     /**
-     * A BORN MESSAGE as a card: the message's HTML (classic or rich — the
-     * bot only builds those two dialects) walked into prose, code sections
-     * and box tables. Null when nothing the phone could show is left.
-     *
-     * A message that is ONE code block rides its own language, so the
-     * highlighter paints it; a mixed body rides [CarbonCard.language] null
-     * (the neutral grammar).
+     * A born message's document: the HTML walked into blocks; the first
+     * short prose line becomes the card's TITLE (a card opens with its
+     * name), the rest is the body. Null when nothing survives.
      */
-    fun message(html: String): CarbonCard? {
-        val meaningful = walk(html).filterNot { it is Item.Prose && it.text.isBlank() }
-        if (meaningful.isEmpty()) return null
-        val solo = meaningful.singleOrNull() as? Item.Code
-        val text = meaningful.joinToString("\n\n") { item ->
-            when (item) {
-                is Item.Prose -> item.text
-                is Item.Code -> if (solo != null) item.body.trim('\n') else codeSection(item.language, item.body)
-                is Item.Table -> boxTable(item.rows)
+    fun message(html: String): CarbonDoc? {
+        val items = walk(html).filterNot { it is Item.Prose && it.text.isBlank() }
+        if (items.isEmpty()) return null
+        val blocks = items.map(::blockOf)
+        val (title, rest) = splitTitle(blocks)
+        // no title = the whole message is the body; a title consumed its line
+        val body = (if (title == null) blocks else rest).let(::dropEmptyProse)
+        return CarbonDoc(
+            title = title,
+            badge = badgeOf(body),
+            blocks = body,
+        )
+    }
+
+    /** The plain monospace card — silicon's fallback, the whole document as one string. */
+    fun plain(doc: CarbonDoc): String {
+        val head = doc.title?.takeIf { it.isNotBlank() }?.let { title ->
+            val first = listOfNotNull(doc.symbol, oneLine(title)).joinToString(" ")
+            listOfNotNull(first, doc.subtitle?.let(::oneLine)?.takeIf { it.isNotEmpty() }).joinToString(" · ")
+        }
+        val body = doc.blocks.mapNotNull(::plainBlock).filter { it.isNotBlank() }.joinToString("\n\n")
+        val text = if (head != null) {
+            "$head\n${"─".repeat(ruleFor(head))}\n\n$body"
+        } else {
+            body
+        }
+        return normalize(text)
+    }
+
+    /** The language silicon paints a whole-card body with (only a code-only card earns one). */
+    fun languageOf(doc: CarbonDoc): String? {
+        val body = doc.blocks.filterNot { it is CardBlock.Heading }
+        val only = body.singleOrNull() as? CardBlock.Code ?: return null
+        return only.language
+    }
+
+    // ---- the digest labels -------------------------------------------------
+
+    private fun labelOf(index: Int, total: Int, afterTool: String?): String? = when {
+        total == 1 -> null
+        index == total - 1 -> "Answer"
+        afterTool != null -> "Step ${index + 1} · after ${oneLine(afterTool)}"
+        else -> "Step ${index + 1}"
+    }
+
+    // ---- text → blocks (the digest's voice) --------------------------------
+
+    /** A chunk of the voice: fences become Code, pipe tables become Table, prose stays Prose. */
+    private fun blocksOf(text: String): List<CardBlock> =
+        RichVoice.splitFences(text).flatMap { (isCode, language, chunk) ->
+            if (isCode) {
+                listOfNotNull(CardBlock.Code(chunk.trim('\n'), language).takeIf { it.text.isNotBlank() })
+            } else {
+                proseBlocks(chunk)
             }
         }
-        val card = normalize(text)
-        return card.takeIf { it.isNotBlank() }?.let { CarbonCard(it, solo?.language) }
+
+    /** Prose runs and markdown pipe tables, in order. */
+    private fun proseBlocks(text: String): List<CardBlock> =
+        markdownTables(PyText.splitLines(text)).filter { it.isNotBlank() }.map { chunk ->
+            val table = tableOfChunk(chunk)
+            table ?: proseBlock(chunk)
+        }
+
+    /** A prose chunk that IS a diff body becomes colored code (the /diff card). */
+    private fun proseBlock(text: String): CardBlock =
+        if (looksLikeDiff(text)) CardBlock.Code(text.trim('\n'), DIFF) else CardBlock.Prose(text.trim('\n'))
+
+    private fun tableOfChunk(chunk: String): CardBlock.Table? {
+        val lines = PyText.splitLines(chunk)
+        if (!isMarkdownTable(lines)) return null
+        val rows = markdownRows(lines)
+        return rows.takeIf { it.size >= 2 }?.let(CardBlock::Table)
+    }
+
+    /** Splits a text at its markdown tables: each table becomes its own chunk (borders kept). */
+    private fun markdownTables(lines: List<String>): List<String> = when {
+        lines.isEmpty() -> emptyList()
+        isMarkdownTable(lines) -> {
+            val end = endOf(lines, ::isPipeRow)
+            listOf(lines.take(end).joinToString("\n")) + markdownTables(lines.drop(end))
+        }
+        else -> {
+            // the first line where a table STARTS (a header row followed by its rule)
+            val tableAt = lines.indices.firstOrNull { at -> isMarkdownTable(lines.drop(at)) }
+            if (tableAt == null) {
+                listOf(lines.joinToString("\n"))
+            } else {
+                listOf(lines.take(tableAt).joinToString("\n")) + markdownTables(lines.drop(tableAt))
+            }
+        }
     }
 
     /**
-     * THE ONE BOX TABLE: header first, thin borders, every column as wide as
-     * its widest cell, numeric columns right-aligned (numbers read down the
-     * ones place). A row with fewer cells is padded, never refused.
+     * THE DIFF SHAPE: the bot's own `+ 5│ code` / `− 4│ code` hunks — at
+     * least four non-blank lines, every one carrying a diff marker.
      */
-    @Suppress("ReturnCount") // each guard names an empty shape: no rows, no columns
-    internal fun boxTable(rows: List<List<String>>): String {
-        if (rows.isEmpty()) return ""
-        val columns = rows.maxOf { it.size }
-        if (columns == 0) return ""
-        val grid = rows.map { row -> List(columns) { at -> shapeCell(row.getOrElse(at) { "" }) } }
-        val widths = List(columns) { at -> grid.maxOf { it[at].let(PyText::cpLength) }.coerceAtLeast(1) }
-        val numeric = List(columns) { at ->
-            val body = grid.drop(1)
-            body.isNotEmpty() && body.all { NUMERIC.matches(it[at]) }
+    private fun looksLikeDiff(text: String): Boolean {
+        val lines = PyText.splitLines(text).filter { it.isNotBlank() }
+        if (lines.size < MIN_DIFF_LINES) return false
+        val marked = lines.count { line ->
+            line.startsWith("+ ") || line.startsWith("- ") || line.startsWith("− ") || line.startsWith("@@")
         }
-        val rule = { left: String, joint: String, right: String ->
-            left + widths.joinToString(joint) { width -> "─".repeat(width + CELL_PAD * 2) } + right
-        }
-        val lines = buildList {
-            add(rule(TOP_LEFT, TOP_JOINT, TOP_RIGHT))
-            grid.forEachIndexed { index, row ->
-                add(
-                    "│" + row.mapIndexed { at, cell ->
-                        " ".repeat(CELL_PAD) + pad(cell, widths[at], numeric[at]) + " ".repeat(CELL_PAD)
-                    }.joinToString("│") + "│",
-                )
-                if (index == 0) add(rule(MID_LEFT, MID_JOINT, MID_RIGHT))
-            }
-            add(rule(BOTTOM_LEFT, BOTTOM_JOINT, BOTTOM_RIGHT))
-        }
-        return lines.joinToString("\n")
+        return marked * WHOLE >= lines.size * DIFF_SHARE
     }
 
-    /** Every emoji the fleet's texts carry, gone before the canvas sees them. */
-    internal fun stripEmoji(text: String): String {
-        val out = StringBuilder(text.length)
-        text.codePoints().forEach { cp -> if (!isEmoji(cp)) out.appendCodePoint(cp) }
-        return out.toString()
-    }
-
-    // ---- the walk: HTML → prose / code / table items ----------------------
+    // ---- HTML → blocks ----------------------------------------------------
 
     private sealed interface Item {
         data class Prose(val text: String) : Item
@@ -148,7 +210,6 @@ object CarbonText {
         data class Table(val rows: List<List<String>>) : Item
     }
 
-    /** The fold's cursor: where the last block ended and what came before it. */
     private data class Walk(val at: Int, val items: List<Item>)
 
     private fun walk(html: String): List<Item> {
@@ -156,13 +217,13 @@ object CarbonText {
         val walked = matches.fold(Walk(0, emptyList())) { acc, match ->
             Walk(
                 at = match.range.last + 1,
-                items = acc.items + Item.Prose(proseOf(html.substring(acc.at, match.range.first))) + blockOf(match),
+                items = acc.items + Item.Prose(proseOf(html.substring(acc.at, match.range.first))) + blockOfHtml(match),
             )
         }
         return walked.items + Item.Prose(proseOf(html.substring(walked.at)))
     }
 
-    private fun blockOf(match: MatchResult): Item {
+    private fun blockOfHtml(match: MatchResult): Item {
         val body = match.groupValues[2]
         return if (match.groupValues[1].equals("pre", ignoreCase = true)) preOf(body) else tableOf(body)
     }
@@ -171,13 +232,14 @@ object CarbonText {
         val fenced = CODE_CLASS.find(body)
         val language = fenced?.groupValues?.get(1)?.let(::oneLine)?.takeIf { it.isNotEmpty() }
         val code = unescape(tagsOff(fenced?.groupValues?.get(2) ?: body))
-        // A PRE THAT IS A NU BOX TABLE is a table, not code: the card paints
-        // it as a box (the owner's «tables super nice»), never as broken art.
+        // A PRE THAT IS A NU BOX TABLE is a table, not code.
         val table = code.takeIf { language == null }
             ?.let(NuTable::parse)
             ?.filterIsInstance<NuTable.Segment.Table>()
             ?.firstOrNull()
-        return table?.let { Item.Table(it.rows) } ?: Item.Code(code, language)
+        if (table != null) return Item.Table(table.rows)
+        val detected = language ?: DIFF.takeIf { looksLikeDiff(code) }
+        return Item.Code(code, detected)
     }
 
     private fun tableOf(body: String): Item = Item.Table(
@@ -188,8 +250,7 @@ object CarbonText {
         }.toList(),
     )
 
-    /** The prose between blocks: `<br>` is a line break, tags fall, entities return. */
-    private fun proseOf(html: String): String = shapeProse(unescape(tagsOff(BR.replace(html, "\n"))))
+    private fun proseOf(html: String): String = unescape(tagsOff(BR.replace(html, "\n")))
 
     private fun tagsOff(html: String): String = TAGS.replace(html, "")
 
@@ -202,7 +263,56 @@ object CarbonText {
         .replace("&nbsp;", " ")
         .replace("&amp;", "&")
 
-    // ---- prose shaping ----------------------------------------------------
+    /** The item's block form: a diff-shaped prose becomes Code[diff], a plain table stays a table. */
+    private fun blockOf(item: Item): CardBlock = when (item) {
+        is Item.Prose -> proseBlock(item.text)
+        is Item.Code -> CardBlock.Code(item.body.trim('\n'), item.language)
+        is Item.Table -> CardBlock.Table(item.rows)
+    }
+
+    /**
+     * THE CARD OPENS WITH ITS NAME: the first short prose line becomes the
+     * title when something else follows (a one-line message IS the title,
+     * with no body). A long first line stays prose — a title is a name,
+     * not a paragraph.
+     */
+    private fun splitTitle(blocks: List<CardBlock>): Pair<String?, List<CardBlock>> {
+        val first = blocks.firstOrNull() as? CardBlock.Prose
+        val lines = first?.text?.let(PyText::splitLines).orEmpty()
+        val head = lines.firstOrNull { it.isNotBlank() }?.trim()
+        if (first == null || head == null) return null to blocks
+        val restOfFirst = lines.dropWhile { it != head }.drop(1).joinToString("\n").trim()
+        val rest = listOfNotNull(restOfFirst.takeIf { it.isNotBlank() }?.let(CardBlock::Prose)) + blocks.drop(1)
+        // a name needs something to name — or the message IS that single line
+        val onlyLine = blocks.size == 1 && lines.count { it.isNotBlank() } == 1
+        val names = rest.isNotEmpty() || onlyLine
+        return if (names && PyText.cpLength(head) <= TITLE_CAP) head to rest else null to blocks
+    }
+
+    private fun dropEmptyProse(blocks: List<CardBlock>): List<CardBlock> =
+        blocks.filterNot { it is CardBlock.Prose && it.text.isBlank() }
+
+    private fun badgeOf(blocks: List<CardBlock>): String? {
+        val body = blocks.filterNot { it is CardBlock.Heading }
+        val only = body.singleOrNull() as? CardBlock.Code ?: return null
+        return only.language?.uppercase() ?: "CODE"
+    }
+
+    // ---- the plain rendering ---------------------------------------------
+
+    private fun plainBlock(block: CardBlock): String? = when (block) {
+        is CardBlock.Heading -> {
+            val glyph = when (block.kind) {
+                CardHeading.STEP -> "▸"
+                CardHeading.ANSWER -> "●"
+                CardHeading.SECTION -> "■"
+            }
+            "$glyph ${oneLine(block.text)}"
+        }
+        is CardBlock.Prose -> shapeProse(block.text)
+        is CardBlock.Code -> codeSection(block.language, block.text)
+        is CardBlock.Table -> boxTable(block.rows)
+    }
 
     /** The shaped prose of a chunk: blank runs collapse, tables become boxes. */
     internal fun shapeProse(text: String): String =
@@ -244,7 +354,6 @@ object CarbonText {
         return indent + shapeInline(shaped)
     }
 
-    /** One cell: one line, inline markers off, emoji gone. */
     private fun shapeCell(cell: String): String = shapeInline(oneLine(cell))
 
     /** The inline markers a canvas cannot draw: emphasis, ticks, links. */
@@ -253,6 +362,49 @@ object CarbonText {
         val bold = BOLD.replace(links, "$1")
         return stripEmoji(TICK.replace(bold, "$1")).trim()
     }
+
+    /**
+     * THE ONE BOX TABLE: header first, thin borders, every column as wide as
+     * its widest cell, numeric columns right-aligned (numbers read down the
+     * ones place). A row with fewer cells is padded, never refused.
+     */
+    @Suppress("ReturnCount") // each guard names an empty shape: no rows, no columns
+    internal fun boxTable(rows: List<List<String>>): String {
+        if (rows.isEmpty()) return ""
+        val columns = rows.maxOf { it.size }
+        if (columns == 0) return ""
+        val grid = rows.map { row -> List(columns) { at -> shapeCell(row.getOrElse(at) { "" }) } }
+        val widths = List(columns) { at -> grid.maxOf { it[at].let(PyText::cpLength) }.coerceAtLeast(1) }
+        val numeric = List(columns) { at ->
+            val body = grid.drop(1)
+            body.isNotEmpty() && body.all { NUMERIC.matches(it[at]) }
+        }
+        val rule = { left: String, joint: String, right: String ->
+            left + widths.joinToString(joint) { width -> "─".repeat(width + CELL_PAD * 2) } + right
+        }
+        val lines = buildList {
+            add(rule(TOP_LEFT, TOP_JOINT, TOP_RIGHT))
+            grid.forEachIndexed { index, row ->
+                add(
+                    "│" + row.mapIndexed { at, cell ->
+                        " ".repeat(CELL_PAD) + pad(cell, widths[at], numeric[at]) + " ".repeat(CELL_PAD)
+                    }.joinToString("│") + "│",
+                )
+                if (index == 0) add(rule(MID_LEFT, MID_JOINT, MID_RIGHT))
+            }
+            add(rule(BOTTOM_LEFT, BOTTOM_JOINT, BOTTOM_RIGHT))
+        }
+        return lines.joinToString("\n")
+    }
+
+    /** Every emoji the fleet's texts carry, gone before a silicon canvas. */
+    internal fun stripEmoji(text: String): String {
+        val out = StringBuilder(text.length)
+        text.codePoints().forEach { cp -> if (!isEmoji(cp)) out.appendCodePoint(cp) }
+        return out.toString()
+    }
+
+    // ---- the small laws ---------------------------------------------------
 
     private fun isMarkdownTable(lines: List<String>): Boolean =
         lines.size >= 2 && isPipeRow(lines[0]) && isPipeSeparator(lines[1])
@@ -272,9 +424,6 @@ object CarbonText {
 
     private fun isBoxLine(line: String): Boolean = line.trimStart().firstOrNull() in BOX_GLYPHS
 
-    // ---- code sections ----------------------------------------------------
-
-    /** A fenced block inside a mixed card: a labeled rail, the code verbatim. */
     private fun codeSection(language: String?, code: String): String {
         val body = code.trim('\n')
         if (body.isBlank()) return ""
@@ -287,18 +436,7 @@ object CarbonText {
         return "$rail\n$body\n${"─".repeat(width)}"
     }
 
-    // ---- the labels and the rules ----------------------------------------
-
-    private fun labelOf(index: Int, total: Int, afterTool: String?): String = when {
-        total == 1 -> ""
-        index == total - 1 -> "● Answer"
-        afterTool != null -> "▸ Step ${index + 1} · after ${oneLine(afterTool)}"
-        else -> "▸ Step ${index + 1}"
-    }
-
     private fun ruleFor(heading: String): Int = PyText.cpLength(heading).coerceIn(RULE_MIN, RULE)
-
-    // ---- the small laws ---------------------------------------------------
 
     private fun oneLine(text: String): String =
         stripEmoji(text).replace(WHITESPACE, " ").trim()
@@ -315,7 +453,7 @@ object CarbonText {
     private fun normalize(text: String): String =
         collapseBlank(PyText.splitLines(text).map { it.trimEnd() }).joinToString("\n").trim('\n')
 
-    /** Emoji and their joiners: no glyph, no place on the canvas. */
+    /** Emoji and their joiners: no glyph, no place on a silicon canvas. */
     private fun isEmoji(cp: Int): Boolean =
         cp in EMOJI_SUPPLEMENTARY || cp in EMOJI_SYMBOLS || cp in EMOJI_STARS ||
             cp in EMOJI_TECH || cp == ZWJ || cp in VARIATION_SELECTORS
@@ -324,9 +462,12 @@ object CarbonText {
     private const val ZWJ = 0x200D
     private const val RULE_WIDE = 100
     private const val RULE_TAIL = 4
+    private const val WHOLE = 100
+    private const val DIFF_SHARE = 70
+    private const val MIN_DIFF_LINES = 4
+    private const val TITLE_CAP = 100
+    private const val DIFF = "diff"
 
-    // The ranges of the emoji planes the fleet's texts use; ASCII and the
-    // geometric glyphs (◆ ▸ ● ■ • → ─ │) sit OUTSIDE them on purpose.
     private val EMOJI_SUPPLEMENTARY = 0x1F000..0x1FAFF
     private val EMOJI_SYMBOLS = 0x2600..0x27BF
     private val EMOJI_STARS = 0x2B00..0x2BFF
@@ -345,7 +486,6 @@ object CarbonText {
 
     private const val PIPE_RULE_CHARS = "|-: \t"
 
-    /** Border and wall glyphs a nu table opens with, across its themes. */
     private val BOX_GLYPHS = setOf('│', '╭', '╰', '┌', '└', '┏', '┗', '├', '┣', '─')
 
     private val BLOCK = Regex("(?is)<(pre|table)\\b[^>]*>(.*?)</\\1\\s*>")

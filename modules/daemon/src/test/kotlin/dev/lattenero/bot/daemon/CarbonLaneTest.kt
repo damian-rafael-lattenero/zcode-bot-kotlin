@@ -1,6 +1,8 @@
 package dev.lattenero.bot.daemon
 
+import dev.lattenero.bot.channel.CardBlock
 import dev.lattenero.bot.channel.CarbonCard
+import dev.lattenero.bot.channel.CarbonDoc
 import dev.lattenero.bot.channel.CarbonText
 import dev.lattenero.bot.channel.PngRender
 import dev.lattenero.bot.channel.TurnProse
@@ -87,7 +89,13 @@ class CarbonLaneTest {
         )
     }
 
-    private fun card(lines: Int): CarbonCard = CarbonCard((1..lines).joinToString("\n") { "line $it" }, null)
+    private fun card(lines: Int): CarbonCard = CarbonCard(
+        CarbonDoc(
+            title = null,
+            blocks = listOf(CardBlock.Code((1..lines).joinToString("\n") { "line $it" }, "text")),
+        ),
+        language = "text",
+    )
 
     @Test
     fun `one page flies as one photo with the buttons and the loud flag`(): Unit {
@@ -166,7 +174,7 @@ class CarbonLaneTest {
 
     @Test
     fun `a blank card never reaches silicon`(): Unit {
-        val id = runBlocking { lane().send(CarbonCard("   ", null), loud = false, null) }
+        val id = runBlocking { lane().send(CarbonCard(CarbonDoc(title = null, blocks = emptyList())), loud = false, null) }
         assertNull(id)
     }
 
@@ -205,7 +213,9 @@ class CarbonLaneTest {
             TurnVoice(listOf(TurnProse("The mirror now paints its digest."))),
             "the channel speaks in images",
         )
-        val id = runBlocking { lane(photos = photos).send(card, loud = false, null) }
+        val id = runBlocking {
+            lane(photos = photos).send(CarbonCard(card), loud = false, null)
+        }
         assertNotNull(id)
         assertEquals(1, photos.size)
     }

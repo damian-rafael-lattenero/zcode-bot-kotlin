@@ -1,0 +1,9 @@
+{
+  "name": "carbon-render",
+  "private": true,
+  "type": "module",
+  "description": "zcode-bot-kotlin's designed card renderer: Shiki highlighting + headless Chrome via CDP",
+  "dependencies": {
+    "shiki": "^4.6.0"
+  }
+}

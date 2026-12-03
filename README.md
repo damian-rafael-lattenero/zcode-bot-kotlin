@@ -94,9 +94,13 @@ Telegram's 409). It turns on ONLY at the retirement.
 
 The `carbon` knob (3/12, **shipped ON** by the owner's order) paints every
 born-once main-lane message — the digest, the seal record and answer, the
-notifications, zconn's incidents and the command answers — as a PNG carbon
-card (silicon, the teal palette); live-edited cards keep text. `false` is
-the pre-carbon text shapes, byte for byte. The card's laws:
+notifications, zconn's incidents and the command answers — as a designed
+PNG card: teal canvas, title/subtitle, markdown prose, real tables and
+Shiki-colored code with line numbers, painted by headless Chrome
+(`scripts/install-carbon.nu` installs its tools under
+`~/.zcode/bot-kotlin/tools/carbon`; silicon is the fallback when the stack
+is missing). Live-edited cards keep text. `false` is the pre-carbon text
+shapes, byte for byte. The card's laws:
 [docs/code-rendering-laws.md](docs/code-rendering-laws.md) §8.
 
 The `metrics` knob (E2, also **shipped OFF**) lights up a

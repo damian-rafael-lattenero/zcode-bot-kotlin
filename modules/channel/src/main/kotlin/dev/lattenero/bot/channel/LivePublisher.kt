@@ -560,7 +560,7 @@ class LivePublisher(
      * answer (knob off, render or upload failed) keeps the HTML pages —
      * a dead silicon never costs the turn its words. Null default = off.
      */
-    private val speakCarbon: suspend (card: CarbonCard, markup: JsonObject?) -> Long? = { _, _ -> null },
+    private val speakCarbon: suspend (card: CarbonDoc, markup: JsonObject?) -> Long? = { _, _ -> null },
     /**
      * The per-tool CLOSE renderer (injected — the daemon passes the
      * SPECTATOR's ToolBox, the same renderer the final transcript uses):

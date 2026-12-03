@@ -1,6 +1,8 @@
 package dev.lattenero.bot.daemon
 
 import dev.lattenero.bot.channel.CarbonCard
+import dev.lattenero.bot.channel.CarbonDoc
+import dev.lattenero.bot.channel.CarbonPages
 import dev.lattenero.bot.channel.CarbonText
 import dev.lattenero.bot.channel.PngRender
 import dev.lattenero.bot.contracts.PyText
@@ -9,6 +11,13 @@ import dev.lattenero.bot.daemon.send.SendLeg
 import dev.lattenero.bot.transport.messageIdOf
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -46,8 +55,14 @@ private data class Flight(val stopped: Boolean, val any: Boolean, val last: Long
  * A non-null answer means at least one page flew (a later page may have
  * failed: the words are in the image that did land, never duplicated).
  */
+// The lane's whole surface: two presses, the page plan, the album/keyboard
+// law and the upload ladder — one home.
+@Suppress("TooManyFunctions")
 class CarbonLane(
+    /** The silicon press — the fallback when the designed press is not on disk. */
     private val press: PngPress,
+    /** THE DESIGNED PRESS (Chrome + Shiki) — first choice; null = silicon only. */
+    private val html: HtmlPress? = null,
     /** The photo edge — production binds it to `TgApi.upload("sendPhoto", …)`. */
     private val upload: suspend (fields: Map<String, String>, file: File) -> JsonElement?,
     /** The album edge — production binds it to `TgApi.uploadAlbum("sendMediaGroup", …)`. */
@@ -56,19 +71,59 @@ class CarbonLane(
     private val chatId: () -> String,
 ) {
 
+    /** At most two Chrome renders at once: sharp pages without a render farm. */
+    private val renderGate = Semaphore(HTML_CONCURRENCY)
+
+    /** Which press the cards will ride — the boot line's honest word. */
+    fun designed(): Boolean = html?.available() == true
+
     /** Sends [card] as one image (or one album, or the buttoned last page). Null = nothing flew. */
     suspend fun send(card: CarbonCard, loud: Boolean, markup: JsonObject?): Long? {
-        val pages = card.text.takeIf { it.isNotBlank() }?.let { text ->
-            // capLines = false: a born image has no text above to hold the
-            // rest — the whole body pages, however many pages it takes
-            (press.press(CARBON, PngRender.Shot(text, card.language), capLines = false) as? PressResult.Ready)?.pages
-        } ?: return null
-        return try {
-            val flight = plan(pages, loud, markup)
-            if (flight.any) flight.last ?: NO_ID else null
-        } finally {
-            press.clean(pages)
+        // an empty document is not a card (the 2/12 empty-body law)
+        val empty = card.doc.title == null && card.doc.blocks.isEmpty()
+        // THE DESIGNED CARD FIRST (3/12): Chrome + Shiki; a missing stack or
+        // a failed page falls back to the silicon press over the same doc.
+        val pages = if (empty) null else htmlPages(card) ?: plainPages(card)
+        return pages?.let { fly(it, loud, markup) }
+    }
+
+    /** The pages exist — upload them (the plan's law) and clean them on every exit. */
+    private suspend fun fly(pages: List<File>, loud: Boolean, markup: JsonObject?): Long? = try {
+        val flight = plan(pages, loud, markup)
+        if (flight.any) flight.last ?: NO_ID else null
+    } finally {
+        pages.forEach { it.delete() }
+    }
+
+    /**
+     * The designed pages: one HTML card per page, rendered **in parallel**
+     * (two Chromes at most — a phone card never needs a render farm), each
+     * on the IO dispatcher: the 2-second press never blocks the daemon's
+     * coroutines. A failed page discards the batch (the silicon fallback
+     * re-renders the whole document, so no half-album is ever uploaded).
+     */
+    private suspend fun htmlPages(card: CarbonCard): List<File>? {
+        val press = html ?: return null
+        val docs = CarbonPages.of(card.doc)
+        val results = coroutineScope {
+            docs.map { doc ->
+                async(Dispatchers.IO) { renderGate.withPermit { press.press(CARBON, doc) } }
+            }.awaitAll()
         }
+        val ready = results.filterIsInstance<PressResult.Ready>().flatMap { it.pages }
+        if (results.any { it !is PressResult.Ready }) press.clean(ready)
+        return if (results.all { it is PressResult.Ready }) ready.takeIf { it.isNotEmpty() } else null
+    }
+
+    /** The silicon fallback: the same document as the plain monospace card. */
+    private suspend fun plainPages(card: CarbonCard): List<File>? {
+        val shot = PngRender.Shot(
+            text = CarbonText.plain(card.doc),
+            language = card.language ?: CarbonText.languageOf(card.doc),
+        )
+        // capLines = false: a born image has no text above to hold the rest
+        val result = withContext(Dispatchers.IO) { press.press(CARBON, shot, capLines = false) }
+        return (result as? PressResult.Ready)?.pages
     }
 
     /**
@@ -153,6 +208,9 @@ class CarbonLane(
         /** sendMediaGroup's ceiling: boards of ten. */
         const val ALBUM_MAX = 10
 
+        /** Concurrent Chrome renders (a paged body's two pages fly together). */
+        const val HTML_CONCURRENCY = 2
+
         /** A flight with nothing behind it. */
         val EMPTY = Flight(stopped = false, any = false, last = null)
 
@@ -175,7 +233,7 @@ class CarbonLeg(
 ) : SendLeg {
 
     override suspend fun deliver(decision: ShadowDecision, loud: Boolean) {
-        val card = CarbonText.message(decision.text)
+        val card = CarbonText.message(decision.text)?.let(::cardOf)
         if (card == null || lane.send(card, loud, null) == null) inner.deliver(decision, loud)
     }
 
@@ -185,7 +243,9 @@ class CarbonLeg(
         markup: JsonObject?,
         rich: Boolean,
     ): Long? {
-        val id = CarbonText.message(decision.text)?.let { lane.send(it, loud, markup) }
+        val id = CarbonText.message(decision.text)?.let(::cardOf)?.let { lane.send(it, loud, markup) }
         return id ?: inner.deliverMarkup(decision, loud, markup, rich)
     }
+
+    private fun cardOf(doc: CarbonDoc): CarbonCard = CarbonCard(doc, CarbonText.languageOf(doc))
 }
