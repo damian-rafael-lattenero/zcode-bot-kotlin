@@ -66,11 +66,14 @@ class Outbox(
      * SILENT — the phone never buzzed for it. Silent items keep Python's
      * exact bytes (the flag appears only when true).
      */
-    suspend fun put(text: String, loud: Boolean = false) {
+    suspend fun put(text: String, loud: Boolean = false, markup: JsonObject? = null) {
         val item = buildJsonObject {
             put("ts", JsonPrimitive(now().toLong()))
             put("text", JsonPrimitive(PyText.take(text, CH_REPLY)))
             if (loud) put("loud", JsonPrimitive(true))
+            // THE BUTTONS (2/12): a parked box replays with its 📸 row —
+            // without it the drain delivered the words buttonless
+            markup?.let { put("markup", it) }
         }
         try {
             updateCrossProcess(default = JsonArray(emptyList())) { box ->
@@ -192,6 +195,7 @@ class Outbox(
         put("text", JsonPrimitive(text))
         if (attempts > 0) put("attempts", JsonPrimitive(attempts))
         if (loud) put("loud", JsonPrimitive(true))
+        markup?.let { put("markup", it) }
     }
 
     companion object {

@@ -224,6 +224,13 @@ data class OutboxItem(
      * — the old drain spoke everything silently, which was the bug.
      */
     val loud: Boolean = false,
+    /**
+     * THE BUTTONS (additive 2/12): a parked render message replays with its
+     * inline keyboard — without it every box the budget parked arrived
+     * buttonless (the missing 📸 rows). Absent = no keyboard (every old
+     * item), and the callback ids die with the process that registered them.
+     */
+    val markup: JsonObject? = null,
 ) {
     companion object {
         fun fromJson(o: JsonObject) = OutboxItem(
@@ -231,6 +238,7 @@ data class OutboxItem(
             text = o.pickString("text") ?: "",
             attempts = o.pickLong("attempts")?.toInt() ?: 0,
             loud = o.pickBoolean("loud") ?: false,
+            markup = o["markup"] as? JsonObject,
         )
     }
 

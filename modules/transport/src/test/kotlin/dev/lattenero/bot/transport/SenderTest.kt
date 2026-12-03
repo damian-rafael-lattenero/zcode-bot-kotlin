@@ -21,6 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -340,6 +341,42 @@ class SenderTest {
         assertEquals(requestsBefore + 1, requests.size, "exactly ONE flush attempt — no hammering into the window")
         assertEquals(0, pauses, "the first park stops the walk — the rest never even get a pause")
         assertEquals(listOf("primera", "segunda", "tercera"), parkedTexts(), "the whole pile back, in order")
+    }
+
+    @Test
+    fun aParkedMessageReplaysWithItsButtons(): Unit = runTest {
+        // 2/12: the outbox stored text only — every box parked through a
+        // budget/burst window arrived buttonless (the missing 📸 rows).
+        behavior = { throw IOException("down") }
+        val s = sender()
+        val markup = JsonObject(
+            linkedMapOf(
+                "inline_keyboard" to kotlinx.serialization.json.JsonArray(
+                    listOf(
+                        kotlinx.serialization.json.JsonArray(
+                            listOf(
+                                JsonObject(
+                                    linkedMapOf(
+                                        "text" to JsonPrimitive("PNG output"),
+                                        "callback_data" to JsonPrimitive("png:7"),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        s.send(cfg, "box con botones", markup = markup)
+        behavior = { respond("""{"result": {"message_id": 100}}""") }
+        assertEquals(1, s.outboxFlush(cfg, pause = {}))
+        val replayed = assertNotNull(body(4)["reply_markup"], "the flushed message carries a keyboard")
+        assertEquals(
+            """{"inline_keyboard": [[{"text": "PNG output", "callback_data": "png:7"}]]}""",
+            replayed.jsonPrimitive.content,
+            "the parked message kept its keyboard",
+        )
+        Unit
     }
 
     @Test

@@ -74,13 +74,13 @@ class Sender(
             // Telegram named this window — parking beats burning attempts
             // inside it; the outbox flushes when it lifts
             logger.warn { "sendMessage: cooldown window — to the outbox" }
-            if (aOutbox) outbox.put(text, notify)
+            if (aOutbox) outbox.put(text, notify, markup)
             return SendResult.Parked
         }
         // THE BUDGET IS A LOCAL WALL (2/12): pre-check it OUTSIDE the breaker.
         // A spent window parks here; inside, five denials opened the breaker
         // and every render parked even after the budget had room again.
-        if (!api.writeBudgetHasRoom()) return park(aOutbox, text, notify)
+        if (!api.writeBudgetHasRoom()) return park(aOutbox, text, notify, markup)
         // ONE composition path: the dry-run knob logs this exact object and
         // this call posts it — they cannot diverge by construction
         val params = SendRequest.compose(cfg, text, loud, markup)
@@ -105,15 +105,15 @@ class Sender(
             // Telegram/network is down and the breaker says so — the outbox
             // holds the message; getUpdates is the half-open probe
             logger.warn { "sendMessage: breaker OPEN — to the outbox" }
-            park(aOutbox, text, notify)
+            park(aOutbox, text, notify, markup)
         } catch (e: WriteBudgetExceeded) {
             // OUR wall, not Telegram's no (2/12): a skip that parks — the
             // drain replays it when the per-chat window has room again
-            park(aOutbox, text, notify)
+            park(aOutbox, text, notify, markup)
         } catch (e: Throwable) {
             retryAfterOf(e)?.let { cooldown.extend(it) }
             logger.warn { "sendMessage failed (final): ${e.message}" }
-            park(aOutbox, text, notify)
+            park(aOutbox, text, notify, markup)
             // Rejected ONLY when Telegram understood the request and rejected the
             // PAYLOAD (a 4xx — /steer's raw HTML): a 429 (throttle,
             // the message is fine), the network and timeouts are PARKED — the
@@ -122,8 +122,13 @@ class Sender(
         }
     }
 
-    private suspend fun park(aOutbox: Boolean, text: String, loud: Boolean): SendResult {
-        if (aOutbox) outbox.put(text, loud)
+    private suspend fun park(
+        aOutbox: Boolean,
+        text: String,
+        loud: Boolean,
+        markup: JsonObject?,
+    ): SendResult {
+        if (aOutbox) outbox.put(text, loud, markup)
         return SendResult.Parked
     }
 
@@ -158,7 +163,7 @@ class Sender(
             // loudness it was sent with — a 🔔 must buzz on the drain too
             // the verdict decides whether the walk continues: ONE break,
             // never a second jump per branch
-            val keepWalking = when (send(cfg, item.text, loud = item.loud, aOutbox = false)) {
+            val keepWalking = when (send(cfg, item.text, loud = item.loud, markup = item.markup, aOutbox = false)) {
                 is SendResult.Sent -> {
                     ok++
                     true
