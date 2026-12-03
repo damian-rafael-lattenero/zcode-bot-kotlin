@@ -175,7 +175,9 @@ fun main(args: Array<String>) {
     )
 
     val clock = { System.currentTimeMillis() / MILLIS_PER_SECOND }
-    val zconnWatch = ZconnShadow(cfg.baseDir, stateDir, shadowLog, clock, pythonState, send.leg)
+    // zconn's incidents are born once and read — they ride the painted leg
+    // (3/12); without the carbon lane it IS the raw commands leg
+    val zconnWatch = ZconnShadow(cfg.baseDir, stateDir, shadowLog, clock, pythonState, stack.carbonLeg)
     val hbZconn = File(stateDir, HB_ZCONN)
     val hbSpectator = File(stateDir, HB_SPECTATOR)
 

@@ -110,3 +110,40 @@ external binary):
 
 Measured on the 25/11 five-shape album; enforced by `DiffShotTest` and
 `DiffPngTest`.
+
+## 8. Born-as-image messages — the carbon lane (3/12)
+
+The owner's order: «every possible message in the main bot that is not the
+firehose I want to be png carbon images, I want to read them beautifully»
+[translated]. The 25/11 doors above are ON DEMAND; the carbon lane is the
+default for **born-once main-lane messages** — the digest, the seal record
+and answer, turn notifications, zconn's incidents and every command answer
+(`/tasks`, `/help`, `/status`, the fleet tables, `/diff`…).
+
+- **Scope is the born-once set.** Live-edited cards stay text: question
+  boards, `/mode` and `/plan_model_effort` menus (the mirror edits them on
+  `config_option_update`), and the `/deploy` targets card (its rows die in
+  place as each target fires). Telegram cannot re-paint a photo; a card
+  whose update is an EDIT keeps its text shape. The firehose (live card,
+  transcript feed, boxes, CoT) is untouched — it is breadth, not reading.
+- **Image-only.** No caption, no text twin (the owner's 3/12 call): the
+  photo IS the message. Its buttons — the digest's 👍/👎 row — ride the
+  LAST page; an album cannot carry a `reply_markup`, so a buttoned body
+  sends that last page as its own photo and albums the rest.
+- **The card is a well-formed mono string** (`CarbonText`): `◆ DIGEST`
+  header + rule, `▸ Step N · after <tool>` labels, `● Answer`, fenced code
+  framed as `── lang ──` rails, and every table (nu box tables AND markdown
+  pipe tables, classic and rich HTML alike) rebuilt as one thin-bordered,
+  column-aligned box — numeric columns right-aligned.
+- **Emoji never reach the canvas.** Hack has no emoji glyphs and the Apple
+  Color Emoji fallback panics silicon (measured 3/12); emoji are dropped and
+  the card's own markers are glyphs Hack really has (`◆ ▸ ● ■ • →`). The
+  words carry the meaning.
+- **Same ceilings, no truncation.** Paging at `PAGE_LINES` 120 and the
+  2560-px photo cap hold; albums cap at 10 and chunk. A tap's 400-line cap
+  says «in the text above» — a born image has no text above, so the whole
+  body pages instead (`PngPress(capLines = false)`).
+- **The knob** is `carbon` in `daemon.json`, read once at boot, ON by the
+  order (missing/garbage stays ON, loudly); SHADOW/DRY-RUN have no api and
+  stay text. Every caller falls back to its text leg when the render or the
+  upload fails — the words always arrive.

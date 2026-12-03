@@ -92,6 +92,13 @@ and is wired but does not run, because Python still owns the phone's
 reads (ADR-001's single reader — two pollers on one token fight
 Telegram's 409). It turns on ONLY at the retirement.
 
+The `carbon` knob (3/12, **shipped ON** by the owner's order) paints every
+born-once main-lane message — the digest, the seal record and answer, the
+notifications, zconn's incidents and the command answers — as a PNG carbon
+card (silicon, the teal palette); live-edited cards keep text. `false` is
+the pre-carbon text shapes, byte for byte. The card's laws:
+[docs/code-rendering-laws.md](docs/code-rendering-laws.md) §8.
+
 The `metrics` knob (E2, also **shipped OFF**) lights up a
 Micrometer/Prometheus registry and a `GET /metrics` listener on
 **127.0.0.1 only** (`metrics_port`, default 9102) — every metric

@@ -554,6 +554,14 @@ class LivePublisher(
     private val speakImportant: suspend (text: String, markup: JsonObject?) -> Long? = speak,
     private val speakImportantPlain: suspend (text: String, markup: JsonObject?) -> Long? = speakPlain,
     /**
+     * THE CARBON DIGEST (the owner, 3/12: «a carbon image of a well formed
+     * string, tables super nice to see, beautiful» [translated]): the turn's
+     * voice as ONE card ([CarbonText.digest]) painted by the edge. Null
+     * answer (knob off, render or upload failed) keeps the HTML pages —
+     * a dead silicon never costs the turn its words. Null default = off.
+     */
+    private val speakCarbon: suspend (card: CarbonCard, markup: JsonObject?) -> Long? = { _, _ -> null },
+    /**
      * The per-tool CLOSE renderer (injected — the daemon passes the
      * SPECTATOR's ToolBox, the same renderer the final transcript uses):
      * the feed's tool-close message's real content. A blank render (or
@@ -1195,15 +1203,24 @@ class LivePublisher(
         // lane — the words arrive, even degraded.
         // richVoice=false keeps the escaped plain pages.
         voice?.let { v ->
-            val pages = TurnDigest.pages(v)
-            pages.forEachIndexed { index, page ->
-                // the LAST page carries the owner's 👍/👎 row (audit: the first
-                // preference data) — one tap, no extra message in the chat.
-                // NO 📸 door here (the owner, 25/11): a digest is the turn's
-                // prose, and the button never belonged on it.
-                val markup = if (index == pages.lastIndex) Keyboards.feedbackRow(state.taskId) else null
-                val sent = if (richVoice) speakImportantPlain(TurnDigest.htmlOf(page), markup) else null
-                if (sent == null) speakImportant(PyText.esc(TurnDigest.pageText(page)), markup)
+            // THE CARBON DIGEST FIRST (3/12): ONE well-formed card — the
+            // header, the steps labeled, the tables in boxes — instead of N
+            // chat bubbles. A null answer (knob off, silicon/upload down)
+            // keeps the HTML pages below: a dead renderer never costs the
+            // turn its words. The 👍/👎 row rides the card's last page.
+            val feedback = Keyboards.feedbackRow(state.taskId)
+            val carbon = speakCarbon(CarbonText.digest(v, state.title), feedback)
+            if (carbon == null) {
+                val pages = TurnDigest.pages(v)
+                pages.forEachIndexed { index, page ->
+                    // the LAST page carries the owner's 👍/👎 row (audit: the
+                    // first preference data) — one tap, no extra message.
+                    // NO 📸 door here (the owner, 25/11): a digest is the
+                    // turn's prose, and the button never belonged on it.
+                    val markup = if (index == pages.lastIndex) feedback else null
+                    val sent = if (richVoice) speakImportantPlain(TurnDigest.htmlOf(page), markup) else null
+                    if (sent == null) speakImportant(PyText.esc(TurnDigest.pageText(page)), markup)
+                }
             }
         }
         val answer = voice?.conclusion

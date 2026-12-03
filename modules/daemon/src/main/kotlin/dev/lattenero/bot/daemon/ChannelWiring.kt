@@ -8,6 +8,8 @@ import dev.lattenero.bot.channel.SHADOW_BUFFER
 import dev.lattenero.bot.channel.BotCommands
 import dev.lattenero.bot.channel.BotReply
 import dev.lattenero.bot.channel.BrainCommands
+import dev.lattenero.bot.channel.CarbonCard
+import dev.lattenero.bot.channel.CarbonText
 import dev.lattenero.bot.channel.ChannelClient
 import dev.lattenero.bot.channel.DeployCommand
 import dev.lattenero.bot.channel.FileMenu
@@ -86,6 +88,7 @@ import dev.lattenero.bot.daemon.send.LaneFiles
 import dev.lattenero.bot.daemon.send.SendKnob
 import dev.lattenero.bot.daemon.send.SendLanes
 import dev.lattenero.bot.daemon.send.SendLeg
+import dev.lattenero.bot.daemon.send.SendLegs
 import dev.lattenero.bot.daemon.shadow.TimeIso
 import dev.lattenero.bot.daemon.spectator.ToolBox
 import dev.lattenero.bot.transport.Cooldown
@@ -206,6 +209,13 @@ internal class ChannelStack(
      * path hands the card back. Nothing running = nothing to re-birth.
      */
     val bootReattach: suspend () -> Unit = {},
+    /**
+     * THE MAIN LANE, PAINTED (3/12): the born-once notices that ride the
+     * commands leg (zconn's incidents) as carbon cards — the SAME lane the
+     * channel's own speak uses. Main hands it to the zconn watcher; a failed
+     * render falls back to the leg's text.
+     */
+    val carbonLeg: SendLeg = SendLegs.NONE,
 )
 
 /**
@@ -429,6 +439,39 @@ internal fun wireChannel(
         )
     }
 
+    // THE CARBON LANE (the owner, 3/12: «every possible message in the main
+    // bot that is not the firehose I want to be png carbon images»
+    // [translated]): a born-once main-lane message is PAINTED — [CarbonText]
+    // shapes the card, silicon renders it, the main bot's own token sends the
+    // photo(s). The `carbon` knob is read ONCE at boot, ON by the owner's
+    // order; SHADOW/DRY-RUN have no api and stay text (the comparator's
+    // parity is the words). A failed render never loses the words: every
+    // caller falls back to its text leg.
+    val carbonKnob = OnOffKnob.load(File(cfg.homeDir, SendKnob.FILE_NAME), OnOffKnob.CARBON)
+    if (carbonKnob.warning != null) logger.warn { "carbon knob ${SendKnob.FILE_NAME}: ${carbonKnob.warning}" }
+    val carbonLane: CarbonLane? = if (carbonKnob.on) {
+        lanes.api?.let { api ->
+            CarbonLane(
+                press = PngPress(tmpDir = File(cfg.homeDir, "state")),
+                upload = { fields, file -> api.upload("sendPhoto", fields, "photo", file) },
+                uploadAlbum = { fields, files -> api.uploadAlbum("sendMediaGroup", fields, files) },
+                chatId = {
+                    val chat = TgConfig.load(remote).chatId
+                    (chat as? JsonPrimitive)?.content ?: chat.toString()
+                },
+            )
+        }
+    } else {
+        null
+    }
+    logger.info {
+        "carbon lane: " + if (carbonLane != null) {
+            "ON — born main-lane messages ride PNG cards"
+        } else {
+            "OFF (knob or no live api) — the text shapes stay"
+        }
+    }
+
     // THE QUESTIONS' throat (the answer round-trip): the commands lane's
     // OWN files — the chat the owner's taps already ride. A hanging
     // question is critical: the live-view law applies (the cooldown never
@@ -462,7 +505,7 @@ internal fun wireChannel(
     // message's id comes back (null = nothing flew) — the OPEN MENU MIRROR
     // registers the /mode and /plan_model_effort menus so they can
     // self-refresh on the fork's config_option_update.
-    val speak: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
+    val speakText: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
         val now = System.currentTimeMillis() / 1000.0
         send.leg.deliverMarkup(
             ShadowDecision(ts = now, tsIso = TimeIso.format(now), watcher = "channel", decision = "say", text = text),
@@ -474,8 +517,28 @@ internal fun wireChannel(
     // THE RICH COMMANDS THROAT (24/11): the commands lane's Bot API 10.1
     // envelope. Null (shadow/dry-run, a spent window, a rejection) is the
     // honest nothing — the caller answers with its own HTML `<pre>`.
-    val richSpeak: suspend (String, Boolean, JsonObject?) -> Long? = { html, loud, markup ->
+    val richText: suspend (String, Boolean, JsonObject?) -> Long? = { html, loud, markup ->
         commandsTelegram?.sendRichHtml(TgConfig.load(remote), html, loud, markup)
+    }
+
+    /**
+     * THE CARBON ATTEMPT (3/12): the same message as a PNG card. Null when
+     * the lane is off, the body carries nothing, or the render/upload
+     * failed — every caller then speaks its text leg, so the words arrive.
+     */
+    val carbonSay: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
+        if (carbonLane == null) null
+        else CarbonText.message(text)?.let { card -> carbonLane.send(card, loud, markup) }
+    }
+
+    // the ONE speak path for everything the channel says: carbon first (the
+    // owner's 3/12 order), the text legs as the honest fallback
+    val speak: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
+        carbonSay(text, loud, markup) ?: speakText(text, loud, markup)
+    }
+
+    val richSpeak: suspend (String, Boolean, JsonObject?) -> Long? = { html, loud, markup ->
+        carbonSay(html, loud, markup) ?: richText(html, loud, markup)
     }
 
     // ONE 'say' shape per lane (2/12): the render and the important throats
@@ -516,7 +579,8 @@ internal fun wireChannel(
     // and ANSWER ride the commands lane — the chat with questions,
     // notifications and management never drowns in render spam.
     val mainSpeak: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
-        sayOn(send.leg, "channel", text, loud, markup)
+        // the record is born once and read — it earns the card (3/12)
+        carbonSay(text, loud, markup) ?: sayOn(send.leg, "channel", text, loud, markup)
     }
 
     val mainSpeakPlain: suspend (String, Boolean, JsonObject?) -> Long? = { text, loud, markup ->
@@ -814,7 +878,10 @@ internal fun wireChannel(
     // the stack as its own Process; the seal tap rides the live view's OWN
     // seal (the facts the card already computed — nothing re-queried).
     // OFF = both null and the daemon is byte-for-byte the pre-feature one.
-    val notifs = NotificationsWire.build(cfg, send, notificationsOn)
+    // the notices are born once and read — they ride the painted leg (3/12);
+    // a failed render falls back to the SAME decision as text
+    val noticeLeg: SendLeg = carbonLane?.let { lane -> CarbonLeg(send.leg, lane) } ?: send.leg
+    val notifs = NotificationsWire.build(cfg, send.copy(leg = noticeLeg), notificationsOn)
 
     // 🧭 THE ANY-TASK WATCHER (14/11): the owner's order — every input
     // zcode needs reaches his phone, even when he is NOT in the selected
@@ -1043,8 +1110,11 @@ internal fun wireChannel(
     val deployFlow = DeployFlow(
         machine = DeployCommand(),
         say = { text, loud, markup -> deploySay(text, loud, markup, true) },
+        // THE DEPLOY CARD STAYS TEXT (3/12): it streams progress by EDITING
+        // its own message in place (the target rows die as they fire), and a
+        // photo cannot be re-painted — the carbon lane never sees it.
         sayPair = { rich, plain, loud, markup ->
-            richSpeak(rich, loud, markup) ?: deploySay(plain, loud, markup, false)
+            richText(rich, loud, markup) ?: deploySay(plain, loud, markup, false)
         },
         spawn = { target ->
             // BOTH never arrives here: the FLOW splits it (fork first — the
@@ -1128,7 +1198,7 @@ internal fun wireChannel(
     // THE VIOLET VOICE's knob (5/11): rich_voice in daemon.json, ON by
     // default (his explicit order makes ON safe) — OFF is the pre-feature
     // voice, byte for byte
-    val richVoice = RichVoiceKnob.load(File(cfg.homeDir, SendKnob.FILE_NAME)).on
+    val richVoice = OnOffKnob.load(File(cfg.homeDir, SendKnob.FILE_NAME), OnOffKnob.RICH_VOICE).on
     if (!richVoice) logger.warn { "rich_voice knob: OFF — the LLM's voice rides plain texts" }
 
     val liveView = buildLiveView(
@@ -1146,6 +1216,9 @@ internal fun wireChannel(
         speakPlain = { text, markup -> fireSpeakPlain(text, false, markup) },
         speakImportant = { text, markup -> mainSpeak(text, false, markup) },
         speakImportantPlain = { text, markup -> mainSpeakPlain(text, false, markup) },
+        // THE CARBON DIGEST (3/12): the turn's voice as ONE well-formed card;
+        // null (knob off, render/upload failed) keeps the HTML pages below.
+        speakCarbon = { card, markup -> carbonLane?.send(card, loud = false, markup) },
         pngShots = pngShots,
         pngShotOf = { lane -> ToolBox.pngShot(lane) },
     )
@@ -1194,6 +1267,9 @@ internal fun wireChannel(
         // M1: every dispatched command lands in the palette's ledger (the
         // refresher re-registers only when the resulting order moves).
         onCommand = palette::record,
+        // the mirrored menus keep the raw legs; everything else is carbon
+        speakText = speakText,
+        richText = richText,
     )
 
     // M2: the worker's interpreter — the ONLY runner of the pump's effects.
@@ -1317,6 +1393,7 @@ internal fun wireChannel(
         quotaWatch = wired?.quotaWatch,
         bootReattach = bootReattach,
         spineShadow = shadowFlow,
+        carbonLeg = noticeLeg,
     )
 }
 
@@ -1405,6 +1482,8 @@ private fun buildLiveView(
     /** THE IMPORTANT THROAT (2/12): the seal's record/answer ride the commands lane. */
     speakImportant: suspend (String, JsonObject?) -> Long? = { text, markup -> fireSpeak(text, false, markup) },
     speakImportantPlain: suspend (String, JsonObject?) -> Long? = speakPlain,
+    /** THE CARBON DIGEST (3/12) — the voice as one PNG card; null = the HTML pages. */
+    speakCarbon: suspend (CarbonCard, JsonObject?) -> Long? = { _, _ -> null },
     /** THE 📸 DOOR (25/11) — the registry the buttons' ids point at; null = off. */
     pngShots: PngShots? = null,
     /** THE 📸 RECIPE for the non-box closes — the spectator's ToolBox owns the material. */
@@ -1439,6 +1518,7 @@ private fun buildLiveView(
         speakPlain = speakPlain,
         speakImportant = speakImportant,
         speakImportantPlain = speakImportantPlain,
+        speakCarbon = speakCarbon,
         // the transcript feed's per-tool CLOSE box: the spectator renderer
         // (the final transcript's own), status mark inside the head + the
         // VERBATIM output tail (the owner's «leer los commands de bash»)
@@ -1542,6 +1622,9 @@ private fun buildPoller(
     // M1: the usage tap — every dispatched command's canonical palette name
     // (the wiring binds it to the palette store's ledger)
     onCommand: (String) -> Unit = {},
+    /** THE RAW LEGS (3/12): a mirrored menu is edited in place — it keeps text. */
+    speakText: suspend (String, Boolean, JsonObject?) -> Long? = speak,
+    richText: suspend (String, Boolean, JsonObject?) -> Long? = richSpeak,
 ): PollerWiring? {
     if (!pollOn) return null
     val liveApi = api ?: TgApi({ TgConfig.load(remote) })
@@ -1829,6 +1912,8 @@ private fun buildPoller(
                             commands,
                             speak,
                             richSpeak,
+                            speakText,
+                            richText,
                             deployFlow,
                             mirror,
                             update,
@@ -1861,7 +1946,9 @@ private fun buildPoller(
                                 deployFlow.onTap(update.data.removePrefix("dep:"), update.fromId)
 
                             else -> commands.onCallback(update.data, update.updateId, update.fromId)
-                                ?.let { reply -> speakReply(mirror, cfg.chatId, reply, richSpeak, speak) }
+                                ?.let { reply ->
+                                    speakReply(mirror, cfg.chatId, reply, richSpeak, speak, richText, speakText)
+                                }
                         }
                     }
                 }
@@ -2025,11 +2112,18 @@ private suspend fun speakReply(
     reply: BotReply,
     richSpeak: suspend (String, Boolean, JsonObject?) -> Long?,
     speak: suspend (String, Boolean, JsonObject?) -> Long?,
+    /** THE RAW LEGS (3/12): an open-menu reply is EDITED in place by the
+     *  mirror — it must stay text, so a photo can never be its shape. */
+    richText: suspend (String, Boolean, JsonObject?) -> Long? = richSpeak,
+    speakText: suspend (String, Boolean, JsonObject?) -> Long? = speak,
 ) {
-    // the rich body first (native tables); a rejection answers the plain
-    // words — the two bodies are written for their own dialect
-    val messageId = reply.rich?.let { richSpeak(it, false, reply.markup) }
-        ?: speak(reply.text, false, reply.markup)
+    // THE MIRROR'S LAW: a mirrored menu keeps the text legs (the fork's
+    // config_option_update edits THAT message); every other answer is born
+    // once and rides the carbon lane first (the owner's 3/12 order).
+    val richLeg = if (reply.mirror != null) richText else richSpeak
+    val textLeg = if (reply.mirror != null) speakText else speak
+    val messageId = reply.rich?.let { richLeg(it, false, reply.markup) }
+        ?: textLeg(reply.text, false, reply.markup)
     val mark = reply.mirror
     if (mark != null && messageId != null) {
         mirror?.noteMenu(mark.taskId, mark, messageId, chatId, reply.text)
@@ -2055,6 +2149,9 @@ private suspend fun dispatchMessage(
     commands: BotCommands,
     speak: suspend (String, Boolean, JsonObject?) -> Long?,
     richSpeak: suspend (String, Boolean, JsonObject?) -> Long?,
+    /** THE RAW LEGS (3/12): a mirrored menu keeps text — see [speakReply]. */
+    speakText: suspend (String, Boolean, JsonObject?) -> Long? = speak,
+    richText: suspend (String, Boolean, JsonObject?) -> Long? = richSpeak,
     deployFlow: DeployFlow,
     mirror: MenuMirrorRefresher?,
     update: InboundUpdate.Message,
@@ -2103,7 +2200,7 @@ private suspend fun dispatchMessage(
             fleetDispatch(update.text, update.fromId, cfg.ownerUserId, logsDir, deployFlow, speak, richSpeak)
 
         else -> commands.handle(update.text, update.updateId)
-            ?.let { reply -> speakReply(mirror, cfg.chatId, reply, richSpeak, speak) }
+            ?.let { reply -> speakReply(mirror, cfg.chatId, reply, richSpeak, speak, richText, speakText) }
     }
 }
 
