@@ -42,8 +42,18 @@ object PngRender {
      */
     const val SILICON: String = "/opt/homebrew/bin/silicon"
 
-    /** One block on its way to an image: the text and its language slug (CodeLang's). */
-    data class Shot(val text: String, val language: String?)
+    /**
+     * One block on its way to an image: the text and its language slug
+     * (CodeLang's). [title] is an optional name the card may show (the
+     * unified diff's file, a box's label) — null on every plain shot.
+     */
+    data class Shot(val text: String, val language: String?, val title: String? = null)
+
+    /** The side-by-side diff's slug: the JVM drawer owns it ([DiffPng]). */
+    const val DIFF: String = "diff"
+
+    /** The unified diff's slug: the designed card paints its `+`/`−` rows. */
+    const val UNIFIED: String = "unified-diff"
 
     /**
      * silicon's argv for this shot. The file name carries no meaning (the

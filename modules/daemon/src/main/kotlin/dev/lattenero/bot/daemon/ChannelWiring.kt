@@ -450,18 +450,19 @@ internal fun wireChannel(
     // caller falls back to its text leg.
     val carbonKnob = OnOffKnob.load(File(cfg.homeDir, SendKnob.FILE_NAME), OnOffKnob.CARBON)
     if (carbonKnob.warning != null) logger.warn { "carbon knob ${SendKnob.FILE_NAME}: ${carbonKnob.warning}" }
+    // THE DESIGNED PRESS (3/12): Chrome + Shiki render the cards AND the
+    // unified diff view; a missing stack leaves silicon as the honest fallback
+    val htmlPress: HtmlPress? = HtmlPress(
+        node = HtmlPress.NODE,
+        script = File(File(cfg.homeDir, HtmlPress.TOOL_DIR), HtmlPress.SCRIPT),
+        chrome = HtmlPress.CHROME,
+        tmpDir = File(cfg.homeDir, "state"),
+    ).takeIf { it.available() }
     val carbonLane: CarbonLane? = if (carbonKnob.on) {
         lanes.api?.let { api ->
             CarbonLane(
                 press = PngPress(tmpDir = File(cfg.homeDir, "state")),
-                // THE DESIGNED PRESS (3/12): Chrome + Shiki render the card;
-                // a missing stack leaves silicon as the honest fallback
-                html = HtmlPress(
-                    node = HtmlPress.NODE,
-                    script = File(File(cfg.homeDir, HtmlPress.TOOL_DIR), HtmlPress.SCRIPT),
-                    chrome = HtmlPress.CHROME,
-                    tmpDir = File(cfg.homeDir, "state"),
-                ).takeIf { it.available() },
+                html = htmlPress,
                 upload = { fields, file -> api.upload("sendPhoto", fields, "photo", file) },
                 uploadAlbum = { fields, files -> api.uploadAlbum("sendMediaGroup", fields, files) },
                 chatId = {
@@ -1088,6 +1089,9 @@ internal fun wireChannel(
                 (chat as? JsonPrimitive)?.content ?: chat.toString()
             },
             tmpDir = File(cfg.homeDir, "state"),
+            // THE UNIFIED DIFF'S CARD (the owner, 4/12): the same designed
+            // press the born messages ride; null = the mono fallback
+            html = htmlPress,
         )
     }
     val deployTelegram = lanes.api?.let { api ->

@@ -565,13 +565,18 @@ object Keyboards {
         }
     }
 
-    private const val PNG_LABEL = "📸 PNG"
+    /** The plain door's label: the image is the message's structured text. */
+    const val PNG_LABEL: String = "📸 PNG"
 
     /** The BOX's OUTPUT door (the owner, 25/11): the image is what the run printed. */
     const val PNG_OUTPUT_LABEL: String = "📸 PNG output"
 
     /** The BOX's INPUT door: the image is the command itself. */
     const val PNG_COMMAND_LABEL: String = "📸 PNG command"
+
+    /** A DIFF's two doors (the owner, 4/12): the same hunk, two ways to read it. */
+    const val PNG_SIDE_LABEL: String = "📸 Side by side"
+    const val PNG_UNIFIED_LABEL: String = "📸 Unified"
 
     /**
      * THE FILE VIEWER's doors (the owner, 5/11): a WRITE/EDIT close's one

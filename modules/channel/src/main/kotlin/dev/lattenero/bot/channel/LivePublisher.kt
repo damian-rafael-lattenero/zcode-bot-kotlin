@@ -1018,16 +1018,16 @@ class LivePublisher(
             speakBox(state, pages, boxDoors(msg)) { markup -> speakPlain(msg.text, markup) }
             return
         }
-        // A WRITE/EDIT CLOSE: the diff speaks with its 📸 door — the file
+        // A WRITE/EDIT CLOSE: the diff speaks with its 📸 doors — the file
         // viewer went with every other non-PNG door
         if (msg.editPath != null) {
-            val (markup, id) = pngMarkup(msg, null)
-            anchor(id, speakPlain(msg.text, markup))
+            val (markup, ids) = pngMarkup(msg, null)
+            anchor(ids, speakPlain(msg.text, markup))
             return
         }
         val block = msg.block ?: run {
-            val (markup, id) = pngMarkup(msg, null)
-            anchor(id, speak(msg.text, markup))
+            val (markup, ids) = pngMarkup(msg, null)
+            anchor(ids, speak(msg.text, markup))
             return
         }
         val text = when (block) {
@@ -1049,8 +1049,26 @@ class LivePublisher(
         )
     }
 
-    /** Registers the message's shot (when the 📸 door is wired) and answers its id. */
-    private fun pngIdOf(msg: FeedMessage): Int? = msg.png?.let { shot -> pngShots?.register(shot) }
+    /**
+     * THE MESSAGE'S DOORS (the owner, 4/12): a DIFF earns TWO — the
+     * side-by-side drawer and the unified view, the same hunk read two
+     * ways; every other image message keeps its one door.
+     */
+    private fun pngDoors(msg: FeedMessage): List<Pair<String, Int>> {
+        val registry = pngShots
+        val shot = msg.png
+        if (registry == null || shot == null) return emptyList()
+        return if (shot.language == PngRender.DIFF) {
+            listOf(
+                Keyboards.PNG_SIDE_LABEL to registry.register(shot),
+                Keyboards.PNG_UNIFIED_LABEL to registry.register(
+                    shot.copy(language = PngRender.UNIFIED, title = msg.editPath),
+                ),
+            )
+        } else {
+            listOf(Keyboards.PNG_LABEL to registry.register(shot))
+        }
+    }
 
     /**
      * A box's TWO doors (the owner, 25/11): the INPUT command and the OUTPUT
@@ -1066,18 +1084,21 @@ class LivePublisher(
     }
 
     /**
-     * The message's keyboard plus the 📸 row, and the id that opened it —
-     * the caller binds the id to the message once the send lands ([anchor]),
-     * so the photo replies to the box instead of sinking to the bottom.
+     * The message's keyboard plus its 📸 rows, and the ids that opened them —
+     * the caller binds every id to the message once the send lands
+     * ([anchor]), so a photo replies to the box instead of sinking to the
+     * bottom.
      */
-    private fun pngMarkup(msg: FeedMessage, markup: JsonObject?): Pair<JsonObject?, Int?> {
-        val id = pngIdOf(msg) ?: return markup to null
-        return Keyboards.withPng(markup, id) to id
+    private fun pngMarkup(msg: FeedMessage, markup: JsonObject?): Pair<JsonObject?, List<Int>> {
+        val doors = pngDoors(msg)
+        if (doors.isEmpty()) return markup to emptyList()
+        return Keyboards.withPngRows(markup, doors) to doors.map { it.second }
     }
 
-    /** Binds a shot to the message that wears its button (no-op when either side is missing). */
-    private fun anchor(pngId: Int?, mid: Long?) {
-        if (pngId != null && mid != null) pngShots?.attach(pngId, mid)
+    /** Binds every shot to the message that wears its button (no-op when either side is missing). */
+    private fun anchor(pngIds: List<Int>, mid: Long?) {
+        if (mid == null) return
+        pngIds.forEach { id -> pngShots?.attach(id, mid) }
     }
 
     /**
@@ -1102,7 +1123,7 @@ class LivePublisher(
         val markup = Keyboards.withPngRows(null, doors)
         val mid = send(markup) ?: return
         // both photos reply to THIS box, never sinking to the bottom
-        doors.forEach { (_, id) -> anchor(id, mid) }
+        anchor(doors.map { (_, id) -> id }, mid)
         hub.boxBorn(
             state.taskId,
             boxId,

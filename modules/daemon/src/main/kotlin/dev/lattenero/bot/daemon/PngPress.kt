@@ -205,6 +205,6 @@ class PngPress(
 
     private companion object {
         /** The diff's own slug — the side-by-side drawer owns it, never silicon. */
-        const val DIFF_LANGUAGE = "diff"
+        const val DIFF_LANGUAGE = PngRender.DIFF
     }
 }

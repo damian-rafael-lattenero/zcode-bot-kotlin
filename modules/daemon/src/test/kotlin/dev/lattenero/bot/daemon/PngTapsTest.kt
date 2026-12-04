@@ -38,6 +38,7 @@ class PngTapsTest {
         bytes: MutableList<ByteArray> = mutableListOf(),
         pngSeq: List<ByteArray> = emptyList(),
         album: MutableList<List<File>> = mutableListOf(),
+        html: HtmlPress? = null,
     ): PngTaps {
         var i = 0
         return PngTaps(
@@ -62,6 +63,7 @@ class PngTapsTest {
             chatId = { "555" },
             tmpDir = dir,
             clock = { 1_000L },
+            html = html,
         )
     }
 
@@ -95,6 +97,56 @@ class PngTapsTest {
         assertEquals(0x89.toByte(), bytes.single()[0], "the upload starts with the PNG signature")
         assertTrue(PngRender.fitsPhoto(bytes.single()), "the canvas is a legal photo")
         assertTrue(dir.listFiles().orEmpty().isEmpty(), "both temp files die with the tap")
+    }
+
+    /** The designed press over a fake exec: it reads the card, writes the PNG. */
+    private fun htmlPress(seen: MutableList<String>, works: Boolean = true): HtmlPress = HtmlPress(
+        node = "/bin/ls",
+        script = File(dir, "render.mjs"),
+        chrome = "/bin/ls",
+        tmpDir = dir,
+        clock = { 1_000L },
+        exec = { argv ->
+            seen += File(argv[3]).readText()
+            if (works) File(argv[4]).writeBytes(pngOf(1200, 900))
+            if (works) 0 else 1
+        },
+    )
+
+    @Test
+    fun `a unified diff rides the designed card`() {
+        // the owner, 4/12: the second door of a hunk — one card, colored
+        // rows, the file named in the subtitle
+        val shots = PngShots()
+        val id = shots.register(PngRender.Shot("− 4│ old\n+ 5│ new", PngRender.UNIFIED, "/tmp/a.kt"))
+        val uploaded = mutableListOf<File>()
+        val bytes = mutableListOf<ByteArray>()
+        val seen = mutableListOf<String>()
+        val answer = runBlocking {
+            taps(shots, uploaded = uploaded, bytes = bytes, html = htmlPress(seen)).shoot(id)
+        }
+        assertNull(answer, "the image IS the feedback")
+        assertEquals(1, uploaded.size)
+        val card = seen.single()
+        assertTrue("Unified diff" in card && "/tmp/a.kt" in card, "the card names what it shows:\n$card")
+        assertTrue("dl add" in card && "dl del" in card, "the rows are painted, not plain:\n$card")
+        assertEquals(0x89.toByte(), bytes.single()[0], "the upload is a PNG")
+    }
+
+    @Test
+    fun `a broken designed press falls back to the mono card`() {
+        val shots = PngShots()
+        val id = shots.register(PngRender.Shot("− 4│ old\n+ 5│ new", PngRender.UNIFIED, "/tmp/a.kt"))
+        val uploaded = mutableListOf<File>()
+        val sources = mutableListOf<String>()
+        val seen = mutableListOf<String>()
+        val answer = runBlocking {
+            taps(shots, uploaded = uploaded, sources = sources, html = htmlPress(seen, works = false)).shoot(id)
+        }
+        assertNull(answer, "the silicon fallback still flies")
+        assertTrue(seen.isNotEmpty(), "the designed press was tried first")
+        assertEquals(1, uploaded.size)
+        assertTrue("− 4│ old" in sources.single(), "the fallback renders the same hunk:\n${sources.single()}")
     }
 
     @Test

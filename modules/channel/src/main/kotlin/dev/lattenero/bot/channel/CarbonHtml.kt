@@ -30,9 +30,7 @@ object CarbonHtml {
         append("</style></head><body><div class=\"card\">")
         append(head(doc))
         doc.blocks.forEach { append(block(it)) }
-        append("<div class=\"foot\"><span>zcode · mirror bot</span><span>")
-        append(PyText.esc(doc.badge ?: ""))
-        append("</span></div>")
+        append("<div class=\"foot\"><span>zcode · mirror bot</span></div>")
         append("</div></body></html>")
     }
 

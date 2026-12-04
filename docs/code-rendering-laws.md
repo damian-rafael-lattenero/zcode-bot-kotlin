@@ -80,11 +80,15 @@ ceiling 32768 cp / 500 blocks) · `BLOCK_CP = 3500` rich page/block ·
 `PAGE_CP = 2800` tool-output page · `COMMAND_CLOSE_CP = 1000` command in a
 box header · `COMMAND_CHUNK_CP = 3000` long-command message.
 
-## 7. A diff opens SIDE BY SIDE, never as a unified stream
+## 7. A diff opens SIDE BY SIDE by default — the unified view is its second door (4/12)
 
-An edit/multiedit box's `📸` door paints the diff the way an IDE does
-(`DiffShot` builds the rows, `DiffPng` draws them in AWT — no browser, no
-external binary):
+An edit/multiedit close carries TWO image doors: `📸 Side by side` paints
+the diff the way an IDE does (`DiffShot` builds the rows, `DiffPng` draws
+them in AWT — no browser, no external binary), and `📸 Unified` paints the
+same hunk as one stream in the designed card (Chrome: `+`/`−` rows
+colored, the file in the subtitle; the mono card when the stack is
+missing). Both photos reply to the message; the side-by-side stays the
+default reading.
 
 - two columns with the REAL line numbers, red cells on the old side, green
   on the new, and the **changed middle** — the span two lines do not share —

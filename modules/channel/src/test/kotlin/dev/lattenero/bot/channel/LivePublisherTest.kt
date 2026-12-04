@@ -77,6 +77,8 @@ class LivePublisherTest {
         resubscribe: suspend (String) -> Unit = {},
         richVoice: Boolean = true,
         pngShots: PngShots? = null,
+        /** THE 📸 RECIPE — the edit/write close's diff shot (null = no door). */
+        pngShotOf: (ToolLive) -> PngRender.Shot? = { null },
         /** The CLASSIC throat's own capture (null = the [speak] double). */
         speakPlain: (suspend (String, JsonObject?) -> Long?)? = null,
         /** THE IMPORTANT THROAT's own capture (null = the same [spoken] double). */
@@ -102,6 +104,7 @@ class LivePublisherTest {
             resubscribe = resubscribe,
             richVoice = richVoice,
             pngShots = pngShots,
+            pngShotOf = pngShotOf,
             speakPlain = speakPlain ?: { text, _ -> spoken.add(text); 777L },
             speakImportant = speakImportant ?: { text, _ -> spoken.add(text); 888L },
             speakImportantPlain = speakImportantPlain ?: { text, _ -> spoken.add(text); 888L },
@@ -823,6 +826,61 @@ class LivePublisherTest {
         // 26/11, the owner: the outputs are IMAGES and nothing else — the
         // text pager's door no longer rides the box
         assertTrue("View output" !in markup, "no non-PNG door: $markup")
+    }
+
+    @Test
+    fun anEditDiffCarriesTwoDoorsSideBySideAndUnified(): Unit = runTest {
+        // the owner, 4/12: the same hunk, two ways to read it — the JVM
+        // drawer beside the unified card; both shots reply to the message.
+        val taskId = "task-9"
+        val hub = LiveHub()
+        hub.apply(frame(taskId, "task_run_started", at = 1_000), nowMs = 1_000)
+        hub.apply(frame(taskId, "agent_thought_chunk", at = 1_050, "content" to JsonPrimitive("arranco")), nowMs = 1_050)
+        val wire = Wire()
+        val shots = PngShots()
+        val plain = mutableListOf<Pair<String, JsonObject?>>()
+        var now = TICK_MS
+        val diff = PngRender.Shot("− 4│ old\n+ 5│ new", PngRender.DIFF)
+        val publisher = publisher(
+            wire,
+            hub,
+            clock = { now },
+            pngShots = shots,
+            pngShotOf = { diff },
+            speakPlain = { text, markup -> plain.add(text to markup); 778L },
+        )
+        publisher.tick() // birth
+        hub.apply(
+            frame(
+                taskId, "tool_call", at = 1_500,
+                "toolId" to JsonPrimitive("te"), "toolName" to JsonPrimitive("Edit"),
+                "input" to buildJsonObject {
+                    put("file_path", "/tmp/a.kt")
+                    put("old_string", "old")
+                    put("new_string", "new")
+                },
+            ),
+            nowMs = 1_500,
+        )
+        hub.apply(
+            frame(
+                taskId, "tool_call_update", at = 1_600, "status" to JsonPrimitive("completed"),
+                "toolId" to JsonPrimitive("te"), "content" to JsonPrimitive("done"),
+            ),
+            nowMs = 1_600,
+        )
+        now += 31_000L
+        publisher.tick() // the edit close speaks its diff
+        assertEquals(2, shots.size(), "the diff registers TWO shots — side-by-side and unified")
+        assertEquals(diff, shots.get(1), "the first door is the side-by-side drawer")
+        val unified = assertNotNull(shots.get(2))
+        assertEquals(PngRender.UNIFIED, unified.language, "the second door is the unified card")
+        assertEquals("/tmp/a.kt", unified.title, "the card's subtitle names the file")
+        val message = plain.firstOrNull { it.second != null } ?: plain.first()
+        val markup = message.second?.toString().orEmpty()
+        assertTrue("Side by side" in markup, "the first door names its view: $markup")
+        assertTrue("Unified" in markup, "the second door names its view: $markup")
+        assertTrue("png:1" in markup && "png:2" in markup, "both doors carry their id: $markup")
     }
 
     @Test
