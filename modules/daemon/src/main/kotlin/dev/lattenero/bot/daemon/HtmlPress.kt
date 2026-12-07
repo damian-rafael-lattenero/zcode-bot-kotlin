@@ -64,7 +64,11 @@ class HtmlPress(
                     }
                 }
             }
-            verdict ?: PressResult.TooBig.also { png.delete() }
+            val result = verdict ?: PressResult.TooBig.also { png.delete() }
+            // THE SIDEWAYS TURN (the owner, 7/12): a wide card flies on the
+            // phone's long axis; the photo ceiling is rotation-invariant.
+            if (result is PressResult.Ready) result.pages.forEach { PngTurn.turnIfWide(it) }
+            result
         } catch (e: CancellationException) {
             throw e // a shutdown is never a render failure
         } catch (e: Exception) {

@@ -3,8 +3,11 @@ package dev.lattenero.bot.daemon
 import dev.lattenero.bot.channel.PngRender
 import dev.lattenero.bot.channel.PngShots
 import kotlinx.coroutines.runBlocking
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -278,6 +281,28 @@ class PngTapsTest {
         assertEquals("Hack=52", calls.last()[calls.last().indexOf("--font") + 1], "2x doubles the face")
         assertEquals(1, uploaded.size)
     }
+
+    @Test
+    fun `a super-wide shot flies turned onto the phone's long axis`() {
+        // the owner, 7/12: a one-line shot is «super wide»; the finished PNG
+        // turns 90° so the line rides the screen's long side (~2.2× bigger)
+        val shots = PngShots()
+        val id = shots.register(PngRender.Shot("x".repeat(300), "kotlin"))
+        val bytes = mutableListOf<ByteArray>()
+        val answer = runBlocking {
+            taps(shots, bytes = bytes, png = realPng(900, 300)).shoot(id)
+        }
+        assertNull(answer, "the tap flew")
+        val dims = requireNotNull(PngRender.dimensions(bytes.single())) { "the upload carries an IHDR" }
+        assertEquals(300, dims.first, "the banner's width becomes its height")
+        assertEquals(900, dims.second, "the line now runs along the phone's long axis")
+    }
+
+    /** A real PNG: the orientation edge decodes pixels, a header-only fake is not enough. */
+    private fun realPng(width: Int, height: Int): ByteArray =
+        ByteArrayOutputStream().also { out ->
+            ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", out)
+        }.toByteArray()
 
     @Test
     fun `a line no scale can hold wraps as the last resort`() {

@@ -171,3 +171,26 @@ and answer, turn notifications, zconn's incidents and every command answer
   order (missing/garbage stays ON, loudly); SHADOW/DRY-RUN have no api and
   stay text. Every caller falls back to its text leg when the render or the
   upload fails — the words always arrive.
+
+## 9. A banner turns sideways (7/12)
+
+Some shots are «too wide, one line super wide». The phone viewport is about
+1:2.2 (short:long), so a wide image is fitted to the SHORT side: a 6000×300
+one-liner displays at roughly 1080×54. The same pixels rotated 90° are fitted
+to the LONG side: about 120×2400, around 2.2× bigger type, paid for by turning
+the phone to read. Telegram's ceilings (10 000 px sum, 20:1 ratio, 2560-px
+long-side store) are rotation-invariant; only the screen axis the long side
+rides on changes.
+
+- The rule is one edge step, after the scale ladder and before upload:
+  `width / height ≥ 3` turns the finished PNG 90° clockwise (`PngTurn`).
+  A 90° transpose is pixel-exact, so silicon, the AWT diff and the Chrome
+  card all get it without learning to draw sideways.
+- Clockwise means the text reads top-to-bottom; turn the phone
+  counter-clockwise (top edge to the left). `PngRender.TURN_RATIO` is the one
+  knob.
+- The turn replaces the file only when the result is still a legal photo; a
+  failed turn leaves the shot upright. The 20:1 cap is rotation-invariant, so
+  `PngRender.wrap` remains the only answer past the ceiling.
+- Each page is judged on its own dimensions, so an album may mix
+  orientations.

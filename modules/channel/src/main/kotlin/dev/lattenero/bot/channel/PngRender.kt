@@ -237,6 +237,35 @@ object PngRender {
     }
 
     /**
+     * HOW A FINISHED SHOT FACES THE PHONE (the owner, 7/12: some shots are
+     * «too wide, one line super wide»). The phone is ~1:2.2 tall: an upright
+     * wide image is fitted to its SHORT side; the same pixels turned 90° are
+     * fitted to its LONG side — about 2.2× bigger type, paid for by turning
+     * the phone to read.
+     */
+    enum class Orientation {
+        /** Narrow enough for the portrait screen as drawn. */
+        UPRIGHT,
+
+        /** A banner: turns onto the phone's long axis before upload. */
+        SIDEWAYS,
+    }
+
+    /**
+     * THE TURN DECISION: wider than [TURN_RATIO] turns. A normal 10-line
+     * block sits below it; a one-line command or a 2–3 line banner passes.
+     */
+    fun orientation(width: Int, height: Int): Orientation =
+        if (height > 0 && width.toDouble() / height >= TURN_RATIO) {
+            Orientation.SIDEWAYS
+        } else {
+            Orientation.UPRIGHT
+        }
+
+    /** The width/height at which a shot turns: 3:1 — real banners only. */
+    const val TURN_RATIO: Double = 3.0
+
+    /**
      * DOES THE RENDER FIT AS A PHOTO? Telegram's ceilings: ≤10 MB, width +
      * height ≤ 10 000 px, ratio ≤ 20:1. The size comes from the PNG's own
      * IHDR — no guessing. An unreadable header answers true (the upload's
@@ -280,6 +309,12 @@ object PngRender {
     private const val MAX_PHOTO_BYTES: Int = 10 * 1024 * 1024
     private const val IHDR_WIDTH: Int = 16
     private const val IHDR_HEIGHT: Int = 20
-    private const val IHDR_END: Int = 24
+
+    /**
+     * The IHDR ends at byte 24 (signature 8 + chunk length/type 8 + width and
+     * height 8); the edge reads exactly this prefix to learn a shot's shape
+     * without decoding the whole image.
+     */
+    const val IHDR_END: Int = 24
     private val PNG_MAGIC: ByteArray = byteArrayOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte())
 }

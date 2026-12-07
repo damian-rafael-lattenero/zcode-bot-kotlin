@@ -2,8 +2,12 @@ package dev.lattenero.bot.daemon
 
 import dev.lattenero.bot.channel.CardBlock
 import dev.lattenero.bot.channel.CarbonDoc
+import dev.lattenero.bot.channel.PngRender
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
+import javax.imageio.ImageIO
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,6 +89,28 @@ class HtmlPressTest {
         assertTrue(result is PressResult.Ready, "$result")
         assertEquals(listOf("2.0", "1.5"), scales)
     }
+
+    @Test
+    fun `a wide card turns onto the phone's long axis`() {
+        // the owner, 7/12: the same turn as every other image door
+        val press = press { argv ->
+            File(argv[4]).writeBytes(realPng(900, 300))
+            0
+        }
+        val result = press.press("card", doc())
+        assertTrue(result is PressResult.Ready, "$result")
+        val file = (result as PressResult.Ready).pages.single()
+        val dims = requireNotNull(PngRender.dimensions(file.readBytes())) { "the card carries an IHDR" }
+        assertEquals(300, dims.first, "the banner's width becomes its height")
+        assertEquals(900, dims.second, "the line now runs along the phone's long axis")
+        press.clean(listOf(file))
+    }
+
+    /** A real PNG: the orientation edge decodes pixels, a header-only fake is not enough. */
+    private fun realPng(width: Int, height: Int): ByteArray =
+        ByteArrayOutputStream().also { out ->
+            ImageIO.write(BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", out)
+        }.toByteArray()
 
     @Test
     fun `a renderer that refuses answers no image and leaves no temp`(): Unit {

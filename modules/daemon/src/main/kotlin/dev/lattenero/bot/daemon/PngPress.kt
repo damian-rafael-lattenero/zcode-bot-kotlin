@@ -77,7 +77,7 @@ class PngPress(
             for ((index, page) in pages.withIndex()) {
                 sources[index].writeText(page)
                 when (imageOf(shot, page, sources[index], outputs[index], index)) {
-                    Drawn.IMAGE -> files += outputs[index]
+                    Drawn.IMAGE -> files += turned(outputs[index])
                     // THE SILENT ZERO (measured 25/11): silicon exits 0 and
                     // writes NOTHING when it cannot read its input — the exit
                     // code alone is not a receipt, so the FILE is the verdict
@@ -98,7 +98,7 @@ class PngPress(
                         if (!PngRender.fitsPhoto(outputs[index].readBytes())) {
                             return failed(PressResult.TooBig, outputs)
                         }
-                        files += outputs[index]
+                        files += turned(outputs[index])
                     }
                 }
             }
@@ -116,6 +116,16 @@ class PngPress(
     /** The pages are spent — the caller's upload finished or gave up. */
     fun clean(files: List<File>) {
         files.forEach { it.delete() }
+    }
+
+    /**
+     * THE SIDEWAYS TURN (the owner, 7/12): a banner flies rotated onto the
+     * phone's long axis — same pixels, ~2.2× bigger type. In place, and only
+     * when the turn leaves a legal photo; the file always comes back.
+     */
+    private fun turned(file: File): File {
+        PngTurn.turnIfWide(file)
+        return file
     }
 
     /** A failure path: drop every partial output before answering. */

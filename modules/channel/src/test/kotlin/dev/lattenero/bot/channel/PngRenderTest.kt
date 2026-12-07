@@ -140,6 +140,17 @@ class PngRenderTest {
         assertTrue(PngRender.fitsPhoto(byteArrayOf(1, 2, 3)), "an unreadable header defers to the upload")
     }
 
+    @Test
+    fun `a banner wider than three to one turns sideways`() {
+        // the owner, 7/12: a one-line shot is «super wide» and unreadable; the
+        // phone's long axis is where its line belongs
+        assertEquals(PngRender.Orientation.SIDEWAYS, PngRender.orientation(6000, 300), "the owner's one-liner")
+        assertEquals(PngRender.Orientation.SIDEWAYS, PngRender.orientation(900, 300), "3:1 is the boundary")
+        assertEquals(PngRender.Orientation.UPRIGHT, PngRender.orientation(800, 400), "2:1 is not a banner")
+        assertEquals(PngRender.Orientation.UPRIGHT, PngRender.orientation(300, 6000), "a tall shot already fits")
+        assertEquals(PngRender.Orientation.UPRIGHT, PngRender.orientation(100, 0), "no height, no turn")
+    }
+
     /** A minimal PNG: signature + IHDR length + type + width + height. */
     private fun pngOf(width: Int, height: Int): ByteArray = ByteArray(24).also { b ->
         b[0] = 0x89.toByte()
