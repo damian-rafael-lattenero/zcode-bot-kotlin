@@ -6,26 +6,45 @@
 #
 # Migrated from deploy-daemon.sh on 2026-11-02. Typed end to end; the
 # interpreter is pinned by the shebang (nu-nightly 0.116.2-nightly.28).
+#
+# aliases: strict
 
 use /Users/lattenero/Scripts/lib/deploy.nu *
 
-const LABEL: string = "com.zcode.bot-daemon"
+type LabelText = string
+type RepoPath = path
+type HomePath = path
+type DestPath = path
+type DataPath = path
+type StateDir = path
+type FilePath = path
+type BuiltPath = path
+type LogPath = path
+type StateText = string
+type LineText = string
+type Lines = list<LineText>
+type Flag = bool
+type EpochSeconds = int
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+
+const LABEL: LabelText = "com.zcode.bot-daemon"
 
 # armed? / wait-armed ride the hub's lib/deploy.nu (tested:
 # /Users/lattenero/Scripts/tests/lib/deploy.nu) — one source for the watcher
 # and the catch-recheck (the 22/11 audit: it rode twice, verbatim).
 
 def main []: nothing -> nothing {
-    let repo: path = ($env.FILE_PWD | path dirname)
-    let home: path = $nu.home-dir
-    let dest: path = ($home | path join ".zcode/bot-daemon")
-    let data: path = ($home | path join ".zcode/bot-kotlin")
+    let repo: RepoPath = ($env.FILE_PWD | path dirname)
+    let home: HomePath = $nu.home-dir
+    let dest: DestPath = ($home | path join ".zcode/bot-daemon")
+    let data: DataPath = ($home | path join ".zcode/bot-kotlin")
+    let state_dir: StateDir = ($data | path join "state")
 
     # THE HEALER'S DOOR (bot-healer.nu): a deploy is SUPPOSED to leave the
     # daemon down for a minute or two. The marker tells the healer to stand
     # down; it ages out on its own (15 min) if this script never returns.
-    mkdir ($data | path join "state")
-    (date now | format date "%s") | save -f ($data | path join "state/deploying")
+    mkdir $state_dir
+    (date now | format date "%s") | save -f ($state_dir | path join "deploying")
 
     step "building (Gradle daemon on 25)"
     announce "🚀 deploy Bot Kotlin espejo ZCode 1/4 — building (Gradle + detekt + tests; el build es el tramo largo)"
@@ -33,7 +52,7 @@ def main []: nothing -> nothing {
     # the build is the first thing that can kill the deploy: capture it (a
     # bare external failing would just stop the script — the phone would sit
     # blind) and speak the failure LOUD
-    let build: record = (do { ^./gradlew -q :modules:daemon:installDist detekt test } | complete)
+    let build: ShellRun = (do { ^./gradlew -q :modules:daemon:installDist detekt test } | complete)
     print $build.stdout
     if $build.exit_code != 0 {
         print -e $build.stderr
@@ -44,18 +63,18 @@ def main []: nothing -> nothing {
     step $"installing to ($dest)"
     announce "🚀 deploy Bot Kotlin espejo ZCode 2/4 — installing"
     mkdir $dest
-    mkdir ($data | path join "state")
+    mkdir $state_dir
     mkdir ($data | path join "shadow")
     mkdir ($data | path join "logs")
     rm -rf ($dest | path join "bin") ($dest | path join "lib")
-    let built: path = ($repo | path join "modules/daemon/build/install/daemon")
+    let built: BuiltPath = ($repo | path join "modules/daemon/build/install/daemon")
     ^/bin/cp -R $"($built)/." $"($dest)/"
 
     # THE DESIGNED CARD's tools (3/12): render.mjs + Shiki under
     # ~/.zcode/bot-kotlin/tools/carbon. LOUD but never fatal — a failed
     # install leaves the silicon press as the honest fallback.
     step "carbon tools (Chrome + Shiki card renderer)"
-    let carbon: record = (do { ^/Users/lattenero/.local/bin/nu-nightly ($repo | path join "scripts/install-carbon.nu") } | complete)
+    let carbon: ShellRun = (do { ^/Users/lattenero/.local/bin/nu-nightly ($repo | path join "scripts/install-carbon.nu") } | complete)
     if $carbon.exit_code != 0 {
         print -e $carbon.stderr
         announce-loud "⚠️ <b>carbon tools NOT installed</b> — the bot paints silicon cards (the fallback); check the deploy log"
@@ -70,19 +89,19 @@ def main []: nothing -> nothing {
     bootstrap-agent $repo "com.zcode.bot-healer"
 
     step $"LaunchAgent ($LABEL) \(KeepAlive: launchd is the dumb outer ring\)"
-    let started: int = (date now | format date "%s" | into int)
+    let started: EpochSeconds = (date now | format date "%s" | into int)
     bootstrap-agent $repo $LABEL
 
     step "verification: first heartbeat + armed state (deadline 45s)"
     announce "🚀 deploy Bot Kotlin espejo ZCode 4/4 — verification (heartbeat + armed state, deadline 45 s)"
-    let hb: path = ($data | path join "state/hb-zconn-shadow")
-    let zconn: path = ($data | path join "state/zconn.json")
-    let ok: bool = (wait-armed $hb $zconn $started 45sec)
+    let hb: FilePath = ($state_dir | path join "hb-zconn-shadow")
+    let zconn: FilePath = ($state_dir | path join "zconn.json")
+    let ok: Flag = (wait-armed $hb $zconn $started 45sec)
     if not $ok {
         print -e "✗ daemon did not arm — last words:"
-        let state: string = (do { ^launchctl print $"gui/(user-id)/($LABEL)" } | complete | get stdout)
+        let state: StateText = (do { ^launchctl print $"gui/(user-id)/($LABEL)" } | complete | get stdout)
         print $state
-        let err: string = ($data | path join "logs/launchd.err.log")
+        let err: LogPath = ($data | path join "logs/launchd.err.log")
         for line in (tail-lines $err 5) {
             print -e $line
         }
@@ -91,13 +110,13 @@ def main []: nothing -> nothing {
     }
     log $"heartbeat: (^stat -f '%Sm' $hb | str trim)"
     log $"state: (open --raw $zconn | str trim)"
-    let daemon_log: path = ($data | path join "logs/daemon.jsonl")
-    let last: list<string> = (tail-lines $daemon_log 1)
+    let daemon_log: LogPath = ($data | path join "logs/daemon.jsonl")
+    let last: Lines = (tail-lines $daemon_log 1)
     if ($last | length) > 0 {
         log $"log tail: ($last | first)"
     }
     # the deploy is over: the healer owns the daemon again
-    rm -f ($data | path join "state/deploying")
+    rm -f ($state_dir | path join "deploying")
     announce-loud "🔥 <b>DEPLOY BOT KOTLIN (ZCODE) COMPLETO</b> — daemon armado y verificado (heartbeat + zconn); canal, poller y send vivos"
     print 'done. Live daemon armed: channel + getUpdates poller + send (daemon.json is the knob).'
     print 'Health: ~/.zcode/bot-kotlin/state/hb-channel · hb-poller · hb-zconn-shadow; log: logs/daemon.jsonl.'

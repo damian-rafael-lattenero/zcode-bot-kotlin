@@ -24,50 +24,77 @@
 # the daemon's monopoly). No token or chat id here: they come from
 # ~/.zcode/telegram-remote.json, and the token travels through curl's
 # config on stdin, never argv.
+#
+# aliases: strict
 
-const LABEL: string = "com.zcode.bot-daemon"
-const STALE_AFTER_S: int = 180
-const MIN_INTERVAL_S: int = 300
-const DEPLOY_GRACE_S: int = 900
+type PathText = string
+type EnvName = string
+type LabelText = string
+type DomainText = string
+type UidText = string
+type Message = string
+type DetailText = string
+type Seconds = int
+type EpochSeconds = int
+type Flag = bool
+type TokenText = string
+type ChatIdText = string
+type CurlConfig = string
+type HealAction = string
+type ReasonText = string
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+
+const LABEL: LabelText = "com.zcode.bot-daemon"
+const STALE_AFTER_S: Seconds = 180
+const MIN_INTERVAL_S: Seconds = 300
+const DEPLOY_GRACE_S: Seconds = 900
 
 # The type aliases (the owner's 22/11 law): the shapes read once, the
 # signatures spell the name.
-type HealPlan = record<act: bool, why: string, action: string, quiet: bool>
+type HealPlan = record<act: Flag, why: ReasonText, action: HealAction, quiet: Flag>
 
-def expanded [p: string]: nothing -> string {
+# boundary: ~/.zcode/telegram-remote.json is untrusted JSON; read once and its fields are parsed below.
+type TgJson = any
+
+# boundary: the healer's own state file is JSON read from disk; parsed once into HealState.
+type HealJson = any
+type HealState = record<ts: EpochSeconds>
+
+def expanded [p: PathText]: nothing -> PathText {
     $p | str replace --all "~" $nu.home-dir
 }
 
-def cfg_path [name: string, fallback: string]: nothing -> string {
-    let raw: string = ($env | get --optional $name | default $fallback | into string)
+def cfg_path [name: EnvName, fallback: PathText]: nothing -> PathText {
+    let raw: PathText = ($env | get --optional $name | default $fallback | into string)
     expanded $raw
 }
 
-def now_s []: nothing -> int {
+def now_s []: nothing -> EpochSeconds {
     date now | format date "%s" | into int
 }
 
 # A missing file is infinitely old: a daemon that never wrote a heartbeat
 # is exactly the case this script exists for.
-def file_age_s [p: string, now: int]: nothing -> int {
+def file_age_s [p: PathText, now: EpochSeconds]: nothing -> Seconds {
     if not ($p | path exists) { return 999999999 }
-    let m: int = (^/usr/bin/stat -f %m $p | str trim | into int)
+    let m: EpochSeconds = (^/usr/bin/stat -f %m $p | str trim | into int)
     $now - $m
 }
 
-def agent_loaded [domain: string, label: string]: nothing -> bool {
-    let r: record = (do { ^/bin/launchctl print $"($domain)/($label)" } | complete)
+def agent_loaded [domain: DomainText, label: LabelText]: nothing -> Flag {
+    let r: ShellRun = (do { ^/bin/launchctl print $"($domain)/($label)" } | complete)
     $r.exit_code == 0
 }
 
-def read_last_heal [state: string]: nothing -> int {
+def read_last_heal [state: PathText]: nothing -> EpochSeconds {
     if not ($state | path exists) { return 0 }
-    try { open --raw $state | from json | get ts | into int } catch { 0 }
+    let parsed: HealJson = (try { open --raw $state | from json } catch { {} })
+    ($parsed | get --optional ts | default 0 | into int)
 }
 
-def log_line [log: string, message: string]: nothing -> nothing {
-    let stamp: string = (date now | format date "%Y-%m-%dT%H:%M:%S%:z")
-    let parent: path = ($log | path dirname)
+def log_line [log: PathText, message: Message]: nothing -> nothing {
+    let stamp: Message = (date now | format date "%Y-%m-%dT%H:%M:%S%:z")
+    let parent: PathText = ($log | path dirname)
     mkdir $parent
     $"($stamp) ($message)\n" | save --append $log
 }
@@ -77,11 +104,11 @@ def log_line [log: string, message: string]: nothing -> nothing {
 # these are ordered preconditions, never a dispatch chain).
 # (Testable from the REPL without touching launchd.)
 def decide [
-    hb_age: int,
-    deploy_in_flight: bool,
-    since_last_heal: int,
-    loaded: bool,
-    force: bool,
+    hb_age: Seconds,
+    deploy_in_flight: Flag,
+    since_last_heal: Seconds,
+    loaded: Flag,
+    force: Flag,
 ]: nothing -> HealPlan {
     if (not $force) and $hb_age < $STALE_AFTER_S {
         return {act: false, why: $"fresh heartbeat: ($hb_age)s", action: "none", quiet: true}
@@ -92,42 +119,50 @@ def decide [
     if (not $force) and $since_last_heal < $MIN_INTERVAL_S {
         return {act: false, why: $"rate-limit: ($since_last_heal)s since the last heal", action: "none", quiet: false}
     }
-    let action: string = if $loaded { "kickstart" } else { "bootstrap" }
+    let action: HealAction = if $loaded { "kickstart" } else { "bootstrap" }
     {act: true, why: $"heartbeat mute for: ($hb_age)s", action: $action, quiet: false}
 }
 
-def notify [text: string]: nothing -> nothing {
-    let path: string = (cfg_path "HEALER_TELEGRAM" "~/.zcode/telegram-remote.json")
+def notify [text: Message]: nothing -> nothing {
+    let path: PathText = (cfg_path "HEALER_TELEGRAM" "~/.zcode/telegram-remote.json")
     if not ($path | path exists) { return }
-    let cfg: any = (try { open --raw $path | from json } catch { return })
-    let token: string = ($cfg | get --optional token | default "")
-    let chat: any = ($cfg | get --optional chat_id | default "")
+    let cfg: TgJson = (try { open --raw $path | from json } catch { return })
+    let token: TokenText = ($cfg | get --optional token | default "" | into string)
+    let chat: ChatIdText = ($cfg | get --optional chat_id | default "" | into string)
     if ($token | is-empty) or ($chat | is-empty) { return }
     # the token goes through curl's config on stdin, never argv
-    let curl_cfg: string = $"url = \"https://api.telegram.org/bot($token)/sendMessage\"\n"
-    let body: string = ({chat_id: ($chat | into string), text: $text} | to json)
-    let res: record = ($curl_cfg | ^curl -fsS --max-time 8 -K - -H "Content-Type: application/json" -d $body | complete)
+    let curl_cfg: CurlConfig = $"url = \"https://api.telegram.org/bot($token)/sendMessage\"\n"
+    let body: Message = ({chat_id: $chat, text: $text} | to json)
+    let res: ShellRun = ($curl_cfg | ^curl -fsS --max-time 8 -K - -H "Content-Type: application/json" -d $body | complete)
     if $res.exit_code != 0 {
         log_line (cfg_path "HEALER_LOG" "~/.zcode/bot-kotlin/logs/healer.log") $"notify FAILED: ($res.stderr | str trim)"
     }
 }
 
-def main [--dry-run, --force, --status]: nothing -> nothing {
-    let now: int = (now_s)
-    let hb: string = (cfg_path "HEALER_HB" "~/.zcode/bot-kotlin/state/hb-channel")
-    let marker: string = (cfg_path "HEALER_DEPLOY_MARKER" "~/.zcode/bot-kotlin/state/deploying")
-    let state: string = (cfg_path "HEALER_STATE" "~/.zcode/bot-kotlin/state/healer.json")
-    let log: string = (cfg_path "HEALER_LOG" "~/.zcode/bot-kotlin/logs/healer.log")
-    let label: string = ($env | get --optional HEALER_LABEL | default $LABEL | into string)
-    let daemon_plist: string = (cfg_path "HEALER_DAEMON_PLIST" "~/Library/LaunchAgents/com.zcode.bot-daemon.plist")
-    let uid: string = (^/usr/bin/id -u | str trim)
-    let domain: string = $"gui/($uid)"
+# The skip path lives here so main stays one flat guard (no if inside if).
+def report_skip [plan: HealPlan, log: PathText, dry: Flag]: nothing -> nothing {
+    if not ($plan | get --optional quiet | default false) {
+        log_line $log $"skip: ($plan.why)"
+    }
+    if $dry { print $plan.why }
+}
 
-    let hb_age: int = (file_age_s $hb $now)
-    let marker_age: int = (file_age_s $marker $now)
-    let deploy_in_flight: bool = ($marker_age < $DEPLOY_GRACE_S)
-    let since_last: int = ($now - (read_last_heal $state))
-    let loaded: bool = (agent_loaded $domain $label)
+def main [--dry-run, --force, --status]: nothing -> nothing {
+    let now: EpochSeconds = (now_s)
+    let hb: PathText = (cfg_path "HEALER_HB" "~/.zcode/bot-kotlin/state/hb-channel")
+    let marker: PathText = (cfg_path "HEALER_DEPLOY_MARKER" "~/.zcode/bot-kotlin/state/deploying")
+    let state: PathText = (cfg_path "HEALER_STATE" "~/.zcode/bot-kotlin/state/healer.json")
+    let log: PathText = (cfg_path "HEALER_LOG" "~/.zcode/bot-kotlin/logs/healer.log")
+    let label: LabelText = ($env | get --optional HEALER_LABEL | default $LABEL | into string)
+    let daemon_plist: PathText = (cfg_path "HEALER_DAEMON_PLIST" "~/Library/LaunchAgents/com.zcode.bot-daemon.plist")
+    let uid: UidText = (^/usr/bin/id -u | str trim)
+    let domain: DomainText = $"gui/($uid)"
+
+    let hb_age: Seconds = (file_age_s $hb $now)
+    let marker_age: Seconds = (file_age_s $marker $now)
+    let deploy_in_flight: Flag = ($marker_age < $DEPLOY_GRACE_S)
+    let since_last: Seconds = ($now - (read_last_heal $state))
+    let loaded: Flag = (agent_loaded $domain $label)
     let plan: HealPlan = (decide $hb_age $deploy_in_flight $since_last $loaded $force)
 
     if $status {
@@ -135,10 +170,7 @@ def main [--dry-run, --force, --status]: nothing -> nothing {
         return
     }
     if not $plan.act {
-        if not ($plan | get --optional quiet | default false) {
-            log_line $log $"skip: ($plan.why)"
-        }
-        if $dry_run { print $plan.why }
+        report_skip $plan $log $dry_run
         return
     }
     if $dry_run {
@@ -146,13 +178,13 @@ def main [--dry-run, --force, --status]: nothing -> nothing {
         return
     }
 
-    let result: record = if $plan.action == "kickstart" {
+    let result: ShellRun = if $plan.action == "kickstart" {
         do { ^/bin/launchctl kickstart -k $"($domain)/($label)" } | complete
     } else {
         do { ^/bin/launchctl bootstrap $domain $daemon_plist } | complete
     }
-    let ok: bool = ($result.exit_code == 0)
-    let detail: string = if $ok { "" } else { ($result.stderr | str trim | str substring 0..200) }
+    let ok: Flag = ($result.exit_code == 0)
+    let detail: DetailText = if $ok { "" } else { ($result.stderr | str trim | str substring 0..200) }
 
     mkdir ($state | path dirname)
     {ts: $now, action: $plan.action, hb_age_s: $hb_age, ok: $ok, detail: $detail}
