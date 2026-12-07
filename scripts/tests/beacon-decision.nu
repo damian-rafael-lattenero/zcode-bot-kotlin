@@ -1,15 +1,23 @@
 #!/opt/homebrew/bin/nu
 # beacon-decision.nu — the /fail decision's laws, as values: no clock, no
 # network, no launchd. The beacon's whole honesty rides on these boundaries.
+# kind: unit
+# kind: e2e
 use ../lib/beacon-decision.nu *
 
-def expect [actual: bool, expected: bool, what: string]: nothing -> nothing {
+type Flag = bool
+type LawLabel = string
+type Expectation = string
+type ScriptPath = path
+type BeaconSource = string
+
+def expect [actual: Flag, expected: Flag, what: LawLabel]: nothing -> nothing {
     if $actual != $expected {
         error make {msg: $"FAIL: ($what) — expected ($expected), got ($actual)"}
     }
 }
 
-def expect_str [actual: string, expected: string, what: string]: nothing -> nothing {
+def expect_str [actual: Expectation, expected: Expectation, what: LawLabel]: nothing -> nothing {
     if $actual != $expected {
         error make {msg: $"FAIL: ($what) — expected '($expected)', got '($actual)'"}
     }
@@ -42,10 +50,10 @@ expect_str (decide_down 5 false).reason "poller heard Telegram 5s ago" "healthy 
 
 # The law that kills the flap: the /fail input is the cursor's mtime, never a
 # log line. A regression to log parsing must fail HERE, not on the phone.
-const SELF: path = (path self)
-const SCRIPTS: path = ($SELF | path dirname | path dirname)
-const BEACON: path = ($SCRIPTS | path join "beacon.nu")
-let body: string = (open --raw $BEACON)
+const SELF: ScriptPath = (path self)
+const SCRIPTS: ScriptPath = ($SELF | path dirname | path dirname)
+const BEACON: ScriptPath = ($SCRIPTS | path join "beacon.nu")
+let body: BeaconSource = (open --raw $BEACON)
 if not ($body | str contains "decide_down") {
     error make {msg: "FAIL: beacon.nu does not call decide_down"}
 }
