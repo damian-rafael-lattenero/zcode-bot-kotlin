@@ -23,18 +23,65 @@
 # Migrated from retire-python.sh on 2026-11-02. The knob edit is pure nu
 # (`upsert` + `to json`), not an embedded Python snippet.
 
+# aliases: strict
+
 use /Users/lattenero/Scripts/lib/deploy.nu *
 
-const DAEMON_LABEL = "com.zcode.bot-daemon"
-const PY_AGENTS = ["com.zcode.telegram-cmds" "com.zcode.telegram-watch" "com.zcode.bot-healer"]
+# The file's vocabulary: every value's role is in its signature, and no raw
+# scalar, record or list is spelled inline below.
+type DaemonLabel = string
+type LabelText = string
+type LabelTexts = list<LabelText>
+type HomePath = path
+type FilePath = path
+type DataPath = path
+type SocketPath = path
+type TokenText = string
+type HelloText = string
+type ReplyText = string
+type ReceivedText = string
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+type LogLine = string
+type LogLines = list<LogLine>
+type WaitedMs = int
+type Flag = bool
+type HeartbeatName = string
+type HeartbeatNames = list<HeartbeatName>
+
+const DAEMON_LABEL: DaemonLabel = "com.zcode.bot-daemon"
+const PY_AGENTS: LabelTexts = ["com.zcode.telegram-cmds" "com.zcode.telegram-watch" "com.zcode.bot-healer"]
+const HEARTBEATS: HeartbeatNames = ["hb-channel" "hb-poller"]
+const POLL_WAIT_MS: WaitedMs = 30000
+const POLL_STEP_MS: WaitedMs = 100
+
+# The knob's typed shape: poll ON, every other key the document carries is
+# preserved as written.
+export type Knob = record<poll: bool>
+
+# boundary: daemon.json is written by the app and by earlier deploys; its text is untrusted JSON, parsed once by knob-on.
+export type KnobText = string
+
+# boundary: daemon.json's parsed value, untrusted until the object check below types it.
+export type KnobJson = any
+
+# pure: the knob document with poll ON. Malformed text, or a document that is
+# not a JSON object, raises — a knob that cannot be read is never silently
+# replaced by a fresh document (the app's other keys would be erased).
+export def knob-on [raw: KnobText]: nothing -> Knob {
+    let doc: KnobJson = ($raw | from json)
+    if not (($doc | describe) | str starts-with "record") {
+        error make {msg: $"daemon.json is not a JSON object: ($doc | describe)"}
+    }
+    $doc | upsert poll true
+}
 
 def main []: nothing -> nothing {
-    let home = $nu.home-dir
-    let data = ($home | path join ".zcode/bot-kotlin")
-    let knob = ($data | path join "daemon.json")
-    let socket = ($home | path join ".zcode/daemon-local.sock")
-    let token_file = ($home | path join ".zcode/daemon-local.token")
-    let daemon_log = ($data | path join "logs/daemon.jsonl")
+    let home: HomePath = $nu.home-dir
+    let data: DataPath = ($home | path join ".zcode/bot-kotlin")
+    let knob: FilePath = ($data | path join "daemon.json")
+    let socket: SocketPath = ($home | path join ".zcode/daemon-local.sock")
+    let token_file: FilePath = ($home | path join ".zcode/daemon-local.token")
+    let daemon_log: FilePath = ($data | path join "logs/daemon.jsonl")
 
     step "(a) the fork's daemon-local channel must be ALIVE (the phone's turns depend on it)"
     if not (($socket | path type) == "socket") {
@@ -43,12 +90,12 @@ def main []: nothing -> nothing {
     if not (($token_file | path type) == "file") {
         die $"no token file at ($token_file) — the fork's host never booted the channel."
     }
-    let token = (open --raw $token_file | str trim)
-    let hello = ({type: "hello", protocolVersion: 1, token: $token, clientId: "retire-check"} | to json -r)
-    let reply_raw = (($hello + "\n") | ^nc -U -w 2 $socket | complete)
-    let reply = if ($reply_raw.stdout | is-empty) { "" } else { $reply_raw.stdout | lines | first }
+    let token: TokenText = (open --raw $token_file | str trim)
+    let hello: HelloText = ({type: "hello", protocolVersion: 1, token: $token, clientId: "retire-check"} | to json -r)
+    let reply_raw: ShellRun = (($hello + "\n") | ^nc -U -w 2 $socket | complete)
+    let reply: ReplyText = (if ($reply_raw.stdout | is-empty) { "" } else { $reply_raw.stdout | lines | first })
+    let got: ReceivedText = (if ($reply | is-empty) { "nothing" } else { $reply })
     if not ($reply | str contains '"type":"hello_ok"') {
-        let got = if ($reply | is-empty) { "nothing" } else { $reply }
         die $"the socket did not answer hello_ok \(got: ($got)\). Refusing."
     }
     log $"hello_ok — the channel is alive: ($reply)"
@@ -65,24 +112,24 @@ def main []: nothing -> nothing {
     sleep 2sec
 
     step "(c) poll knob ON + kickstart (the file is the deploy, the restart is the apply)"
-    let cfg = if (($knob | path type) == "file") { open $knob } else { {} }
-    let updated = ($cfg | upsert poll true)
+    let raw: KnobText = (if (($knob | path type) == "file") { open --raw $knob } else { "{}" })
+    let updated: Knob = (knob-on $raw)
     $updated | to json -i 2 | save -f $knob
     log $"knob: ($updated | to json -r)"
     ^launchctl kickstart -k $"gui/(user-id)/($DAEMON_LABEL)"
     log $"kickstarted ($DAEMON_LABEL)"
 
     step "(d) verification (deadline 30s)"
-    mut boot_line = ""
-    mut waited = 0
-    while ($waited < 30000) {
-        let hits = (tail-lines $daemon_log 400 | where {|l| $l | str contains '"message":"poll knob: on=true' })
+    mut boot_line: LogLine = ""
+    mut waited: WaitedMs = 0
+    while ($waited < $POLL_WAIT_MS) {
+        let hits: LogLines = (tail-lines $daemon_log 400 | where {|l| $l | str contains '"message":"poll knob: on=true' })
         if ($hits | length) > 0 {
             $boot_line = ($hits | last)
             break
         }
         sleep 100ms
-        $waited += 100
+        $waited += $POLL_STEP_MS
     }
     if ($boot_line | is-empty) {
         die $"the daemon did not boot with poll=true — check ($daemon_log) and launchctl print gui/(user-id)/($DAEMON_LABEL)"
@@ -90,7 +137,7 @@ def main []: nothing -> nothing {
     log $"daemon boot: ($boot_line)"
 
     sleep 3sec
-    let channel_up = (tail-lines $daemon_log 600 | any {|l| $l | str contains '"message":"channel UP' })
+    let channel_up: Flag = (tail-lines $daemon_log 600 | any {|l| $l | str contains '"message":"channel UP' })
     if $channel_up {
         log "channel UP in the fresh daemon's log"
     } else {
@@ -100,10 +147,10 @@ def main []: nothing -> nothing {
         }
     }
 
-    for hb in ["hb-channel" "hb-poller"] {
-        let path = ($data | path join "state" $hb)
-        if (($path | path type) == "file") {
-            log $"($hb) beating (^stat -f '%Sm' $path | str trim)"
+    for hb in $HEARTBEATS {
+        let hb_file: FilePath = ($data | path join "state" $hb)
+        if (($hb_file | path type) == "file") {
+            log $"($hb) beating (^stat -f '%Sm' $hb_file | str trim)"
         } else {
             print $"· ($hb) not present yet \(the poller writes it on its first beat\)"
         }
