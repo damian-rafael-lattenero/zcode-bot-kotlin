@@ -85,7 +85,7 @@
 type Mode = string
 type TgCfg = record<token: string, chat_id: int>
 type PhaseOutcome = record<ok: bool, note: string>
-type RunState = record<mode: Mode, retire: string, quit_done: bool, retire_result: string, report: string, exit_code: int, log_path: string, repo: string, fork_dir: string, sock: string, token_file: string, tg_cfg: string, retire_script: string, drytag: string>
+export type RunState = record<mode: Mode, retire: string, quit_done: bool, retire_result: string, report: string, exit_code: int, log_path: string, repo: string, fork_dir: string, sock: string, token_file: string, tg_cfg: string, retire_script: string, drytag: string>
 type PhaseResult = record<state: RunState, outcome: PhaseOutcome>
 
 type Text = string
@@ -119,7 +119,7 @@ def log [st: RunState, msg: Message]: nothing -> nothing {
     ($line + "\n") | save --append $st.log_path
 }
 
-def rpt [st: RunState, msg: Message]: nothing -> RunState {
+export def rpt [st: RunState, msg: Message]: nothing -> RunState {
     if ($st.report | is-empty) {
         $st | update report $msg
     } else {
@@ -127,7 +127,7 @@ def rpt [st: RunState, msg: Message]: nothing -> RunState {
     }
 }
 
-def note-or-log [n: NoteText]: nothing -> NoteText {
+export def note-or-log [n: NoteText]: nothing -> NoteText {
     if ($n | is-empty) { "check the log" } else { $n }
 }
 
@@ -166,11 +166,11 @@ def bootout-app [st: RunState]: nothing -> nothing {
     }
 }
 
-def plist-autorun [path: PathText]: nothing -> Flag {
-    if not ($path | path exists) { return false }
-    let rows: Lines = (open --raw $path | lines)
-    # the exact key LINE (the repo's comment also says «RunAtLoad» — without
-    # the <key> tag it does not count)
+# The plist's TEXT, parsed (the file read stays the edge). True when the
+# RunAtLoad KEY carries <true/>: the repo's comment also says «RunAtLoad», so
+# only the exact <key> line counts, and the value may sit on the next line.
+export def plist-autorun-text [xml: Text]: nothing -> Flag {
+    let rows: Lines = ($xml | lines)
     let hits: NumberedTexts = ($rows | enumerate | where {|r|
         ($r.item | str contains "<key>RunAtLoad</key>")
     })
@@ -180,6 +180,11 @@ def plist-autorun [path: PathText]: nothing -> Flag {
     if ($hit.item | str contains "<true/>") { return true }
     let tail: Text = ($rows | skip ($hit.index + 1) | first 1 | str join " ")
     ($tail | str contains "<true/>")
+}
+
+def plist-autorun [path: PathText]: nothing -> Flag {
+    if not ($path | path exists) { return false }
+    plist-autorun-text (open --raw $path)
 }
 
 def is-exec [p: PathText]: nothing -> Flag {
