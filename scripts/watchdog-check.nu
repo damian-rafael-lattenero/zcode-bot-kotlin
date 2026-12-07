@@ -16,80 +16,130 @@
 # It talks to Telegram DIRECTLY via sendMessage — stateless, it never
 # fights the Mac's getUpdates monopoly (bot ADR-001). Stable-Nushell
 # compatible on purpose: it does not need the nightly build.
+#
+# aliases: strict
 
-const GIST_ID: string = "d61ac1dd354d8d69579a2df683db1688"
-const GIST_RAW: string = "https://gist.githubusercontent.com/damian-rafael-lattenero/d61ac1dd354d8d69579a2df683db1688/raw/beacon.json"
-const TELEGRAM_CFG: string = "~/.zcode/telegram-remote.json"
-const STALE_AFTER_S: int = 150
-const POLL_EVERY_S: int = 30
+type Text = string
+type Flag = bool
+type EpochSeconds = int
+type Seconds = int
+type Minutes = int
+type ClockInt = int
+type GistId = string
+type UrlText = string
+type PathText = string
+type Message = string
+type TokenText = string
+type ChatIdText = string
+type PayloadText = string
+type CurlConfig = string
+type BackoffSeconds = int
+type AttemptCount = int
+type BeaconStamp = string
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+type SendStep = record<delivered: Flag, error: Message, wait_s: Seconds>
+type SendOutcome = record<kind: string, resp: ShellRun, error: Message>
+type LoopFlags = record<alerted_dead: Flag, warned_poll: Flag, undelivered: Flag>
 
-def now_epoch []: nothing -> int {
+const GIST_ID: GistId = "d61ac1dd354d8d69579a2df683db1688"
+const GIST_RAW: UrlText = "https://gist.githubusercontent.com/damian-rafael-lattenero/d61ac1dd354d8d69579a2df683db1688/raw/beacon.json"
+const TELEGRAM_CFG: PathText = "~/.zcode/telegram-remote.json"
+const STALE_AFTER_S: Seconds = 150
+const POLL_EVERY_S: Seconds = 30
+const BACKOFF_S: BackoffSeconds = 5
+
+# boundary: the Telegram remote config is untrusted JSON; read once and its fields are parsed below.
+type TgJson = any
+
+# boundary: Telegram's reply to sendMessage is untrusted JSON; parsed once per attempt below.
+type TgAnswer = any
+
+# boundary: the diagnostic gist is untrusted JSON; parsed once per tick below.
+type GistBeacon = any
+
+def now_epoch []: nothing -> EpochSeconds {
     date now | format date "%s" | into int
 }
 
-def send [text: string]: nothing -> bool {
+# One attempt's verdict, as a value: did it deliver, what failed, how long
+# to wait. The loop applies it; no branch nests inside another.
+def response_step [resp: TgAnswer]: nothing -> SendStep {
+    if ($resp.ok? == true) {
+        return {delivered: true, error: '', wait_s: 0}
+    }
+    let err: Message = $"Telegram API code=($resp.error_code? | default '?') desc=($resp.description? | default 'unknown')"
+    if ($resp.error_code? == 429) {
+        print "send: flood control (429), waiting 10s before retry"
+        return {delivered: false, error: $err, wait_s: 10}
+    }
+    {delivered: false, error: $err, wait_s: $BACKOFF_S}
+}
+
+def attempt_step [outcome: SendOutcome]: nothing -> SendStep {
+    if ($outcome.kind != 'response') {
+        return {delivered: false, error: $"network error: ($outcome.error)", wait_s: $BACKOFF_S}
+    }
+    let res: ShellRun = $outcome.resp
+    let resp: TgAnswer = (try { $res.stdout | from json } catch { {} })
+    response_step $resp
+}
+
+def send [text: Message]: nothing -> Flag {
     # Missing config is a broken setup, not a transient failure: say it
     # clearly and return false so the caller can decide what to do.
     # Token/chat come from the shared config file; the token NEVER rides
     # argv or env — curl reads the URL from its config on stdin (the
     # beacon pattern; fleet audit 17/11: credentials off argv).
-    let cfgPath: string = ($TELEGRAM_CFG | path expand)
+    let cfgPath: PathText = ($TELEGRAM_CFG | path expand | into string)
     if not ($cfgPath | path exists) {
         print $"send ERROR: no telegram config at ($cfgPath)"
         return false
     }
-    let cfg: any = (try { open --raw $cfgPath | from json } catch { null })
+    let cfg: TgJson = (try { open --raw $cfgPath | from json } catch { null })
     if $cfg == null {
         print "send ERROR: telegram config is not valid JSON"
         return false
     }
-    let chat: string = ($cfg | get --optional chat_id | default "")
-    let token: string = ($cfg | get --optional token | default "")
+    let chat: ChatIdText = ($cfg | get --optional chat_id | default "" | into string)
+    let token: TokenText = ($cfg | get --optional token | default "" | into string)
     if ($token | is-empty) or ($chat | is-empty) {
         print "send ERROR: telegram config is missing token/chat_id"
         return false
     }
 
-    let payload: string = ({chat_id: $chat, text: $text} | to json)
-    let curlCfg: string = $"url = \"https://api.telegram.org/bot($token)/sendMessage\"\n"
+    let payload: PayloadText = ({chat_id: $chat, text: $text} | to json)
+    let curlCfg: CurlConfig = $"url = \"https://api.telegram.org/bot($token)/sendMessage\"\n"
 
-    let max_retries: int = 3
-    let backoff_s: int = 5
-    mut attempt: int = 0
-    mut delivered: bool = false
-    mut last_error: string = ''
+    let max_retries: AttemptCount = 3
+    mut attempt: AttemptCount = 0
+    mut delivered: Flag = false
+    mut last_error: Message = ''
 
     loop {
         $attempt = ($attempt + 1)
         # The catch closure may not capture mutable vars, so it only
         # builds a value; all mutation happens outside it.
-        let outcome: record = (try {
-            {kind: 'response', resp: ($curlCfg | ^curl -sS --config - --max-time 8 --header "Content-Type: application/json" --data $payload | complete)}
+        let outcome: SendOutcome = (try {
+            {
+                kind: 'response'
+                resp: ($curlCfg | ^curl -sS --config - --max-time 8 --header "Content-Type: application/json" --data $payload | complete)
+                error: ''
+            }
         } catch {|err|
-            {kind: 'network', error: ($err.msg | str substring 0..200)}
+            {kind: 'network', resp: {exit_code: 1, stdout: '', stderr: ''}, error: ($err.msg | str substring 0..200)}
         })
 
-        if ($outcome.kind == 'response') {
-            let res: record = $outcome.resp
-            let resp: any = (try { $res.stdout | from json } catch { {} })
-            if ($resp.ok? == true) {
-                print $"sent: ($text | str substring 0..60)..."
-                $delivered = true
-                break
-            }
-            $last_error = $"Telegram API code=($resp.error_code? | default '?') desc=($resp.description? | default 'unknown')"
-            if ($resp.error_code? == 429) {
-                print "send: flood control (429), waiting 10s before retry"
-                sleep (10 * 1sec)
-            } else {
-                sleep ($backoff_s * 1sec)
-            }
-        } else {
-            $last_error = $"network error: ($outcome.error)"
-            sleep ($backoff_s * 1sec)
+        let step: SendStep = (attempt_step $outcome)
+        if $step.delivered {
+            print $"sent: ($text | str substring 0..60)..."
+            $delivered = true
+            break
         }
-
-        if ($attempt >= $max_retries) {
+        $last_error = $step.error
+        if $step.wait_s > 0 {
+            sleep ($step.wait_s * 1sec)
+        }
+        if $attempt >= $max_retries {
             break
         }
     }
@@ -101,74 +151,79 @@ def send [text: string]: nothing -> bool {
     return $delivered
 }
 
-def main [--loop-seconds: int = 0, --simulate-stale-minutes: int = 0]: nothing -> nothing {
+# One 💀 per job (~every 5 min while dead — never radio silence, bounded to
+# 12/hour); the next job re-alerts.
+def alert_dead_leg [flags: LoopFlags, mins: Minutes, iso: BeaconStamp]: nothing -> LoopFlags {
+    if $flags.alerted_dead {
+        return ($flags | update warned_poll false)
+    }
+    let sent: Flag = (send $"💀 watchdog: the Mac has not beaten for ($mins) min — last beacon ($iso). Internet cut, Mac asleep or dead: the Telegram bot fell with it.")
+    $flags | update alerted_dead $sent | update undelivered (not $sent) | update warned_poll false
+}
+
+# The Mac reaches GitHub but not Telegram: different disease, different message.
+def poll_fail_leg [flags: LoopFlags, mins: Minutes]: nothing -> LoopFlags {
+    if $flags.warned_poll { return $flags }
+    let sent: Flag = (send $"⚠️ watchdog: Mac alive — beacon ($mins) min old — but its Telegram poller fails. The Mac reaches GitHub but not Telegram.")
+    $flags | update warned_poll $sent | update undelivered (not $sent)
+}
+
+def recovery_leg [flags: LoopFlags, mins: Minutes]: nothing -> LoopFlags {
+    if $flags.alerted_dead {
+        let sent: Flag = (send $"🔌 watchdog: the Mac beats again — beacon ($mins) min old.")
+        return ($flags | update alerted_dead (not $sent) | update undelivered (not $sent) | update warned_poll false)
+    }
+    $flags | update warned_poll false
+}
+
+# Once-a-day proof the watchdog itself is alive (12:00 UTC = 09:00 ART; a
+# delayed cron just skips the day). Only the healthy path says "vivo", as
+# before: the proof is evidence that Mac → gist → GitHub works.
+def daily_proof [flags: LoopFlags, healthy: Flag, first: Flag, mins: Minutes]: nothing -> LoopFlags {
+    let hm: ClockInt = (date now | format date "%H%M" | into int)
+    if not ($healthy and $first and ($hm >= 1200 and $hm < 1210)) { return $flags }
+    let sent: Flag = (send $"🟡 watchdog vivo — Mac latiendo, beacon hace ($mins) min, poller ok.")
+    $flags | update undelivered (not $sent)
+}
+
+def tick [flags: LoopFlags, stale_s: Seconds, poll_recent: Flag, mins: Minutes, iso: BeaconStamp]: nothing -> LoopFlags {
+    if $stale_s > $STALE_AFTER_S { return (alert_dead_leg $flags $mins $iso) }
+    if $poll_recent { return (poll_fail_leg $flags $mins) }
+    recovery_leg $flags $mins
+}
+
+def simulate [minutes: Minutes]: nothing -> nothing {
+    let sent: Flag = (send $"[TEST] 💀 watchdog: simulation — the Mac would go ($minutes) min without a beat. If you see this, the Mac→gist→GitHub→Telegram circuit is alive.")
+    if not $sent {
+        error make {msg: "CIRCUIT TEST FAILED — could not deliver test message to Telegram"}
+    }
+}
+
+def main [--loop-seconds: Seconds = 0, --simulate-stale-minutes: Minutes = 0]: nothing -> nothing {
     # The forced path proves the whole circuit (runner → gist read →
     # Telegram send) without needing a real outage.
     if $simulate_stale_minutes > 0 {
-        if not (send $"[TEST] 💀 watchdog: simulation — the Mac would go ($simulate_stale_minutes) min without a beat. If you see this, the Mac→gist→GitHub→Telegram circuit is alive.") {
-            error make {msg: "CIRCUIT TEST FAILED — could not deliver test message to Telegram"}
-        }
+        simulate $simulate_stale_minutes
         return
     }
-    mut slept: int = 0
-    mut first: bool = true
-    mut alerted_dead: bool = false
-    mut warned_poll: bool = false
-    mut undelivered: bool = false
+    mut flags: LoopFlags = {alerted_dead: false, warned_poll: false, undelivered: false}
+    mut slept: Seconds = 0
+    mut first: Flag = true
     loop {
         # Via the API, NOT the raw URL: gist.githubusercontent.com is CDN-
         # cached for minutes (measured live 30/10: a healthy beacon read as
         # 2 min stale → a FALSE 💀). The API answer is always fresh; the
         # gist is UNLISTED (secret-by-URL), so anonymous reads work and the
         # Actions token does not cover gists anyway (measured: 403).
-        let api: string = $"https://api.github.com/gists/($GIST_ID)"
-        let beacon: record = (http get $api | get files."beacon.json".content | from json)
-        let stale_s: int = ((now_epoch) - ($beacon.epoch | into int))
-        let mins: int = ($stale_s // 60)
-        if $stale_s > $STALE_AFTER_S {
-            # One 💀 per job (~every 5 min while dead — never radio
-            # silence, bounded to 12/hour); the next job re-alerts.
-            if not $alerted_dead {
-                if (send $"💀 watchdog: the Mac has not beaten for ($mins) min — last beacon ($beacon.iso). Internet cut, Mac asleep or dead: the Telegram bot fell with it.") {
-                    $alerted_dead = true
-                    $undelivered = false
-                } else {
-                    $undelivered = true
-                }
-            }
-            $warned_poll = false
-        } else if ($beacon.poll_fail_recent? == true) {
-            # The Mac reaches GitHub but not Telegram: different disease,
-            # different message.
-            if not $warned_poll {
-                if (send $"⚠️ watchdog: Mac alive — beacon ($mins) min old — but its Telegram poller fails. The Mac reaches GitHub but not Telegram.") {
-                    $warned_poll = true
-                    $undelivered = false
-                } else {
-                    $undelivered = true
-                }
-            }
-        } else {
-            if $alerted_dead {
-                if (send $"🔌 watchdog: the Mac beats again — beacon ($mins) min old.") {
-                    $alerted_dead = false
-                    $undelivered = false
-                } else {
-                    $undelivered = true
-                }
-            }
-            $warned_poll = false
-            # Once-a-day proof the watchdog itself is alive (12:00 UTC =
-            # 09:00 ART; a delayed cron just skips the day).
-            let hm = (date now | format date "%H%M" | into int)
-            if ($first and ($hm >= 1200 and $hm < 1210)) {
-                if (send $"🟡 watchdog vivo — Mac latiendo, beacon hace ($mins) min, poller ok.") {
-                    $undelivered = false
-                } else {
-                    $undelivered = true
-                }
-            }
-        }
+        let api: UrlText = $"https://api.github.com/gists/($GIST_ID)"
+        let beacon: GistBeacon = (http get $api | get files."beacon.json".content | from json)
+        let stale_s: Seconds = ((now_epoch) - ($beacon.epoch | into int))
+        let mins: Minutes = ($stale_s // 60)
+        let poll_recent: Flag = ($beacon.poll_fail_recent? == true)
+        let iso: BeaconStamp = ($beacon.iso | into string)
+        let healthy: Flag = (($stale_s <= $STALE_AFTER_S) and (not $poll_recent))
+        let ticked: LoopFlags = (tick $flags $stale_s $poll_recent $mins $iso)
+        $flags = (daily_proof $ticked $healthy $first $mins)
         $first = false
         $slept = ($slept + $POLL_EVERY_S)
         if ($loop_seconds > 0 and $slept >= $loop_seconds) {
@@ -176,7 +231,7 @@ def main [--loop-seconds: int = 0, --simulate-stale-minutes: int = 0]: nothing -
         }
         sleep ($POLL_EVERY_S * 1sec)
     }
-    if $undelivered {
+    if $flags.undelivered {
         error make {msg: "WATCHDOG MUTE — one or more alerts could not be delivered to Telegram (see send ERROR lines above)"}
     }
 }

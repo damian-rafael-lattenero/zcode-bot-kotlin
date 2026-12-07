@@ -79,20 +79,47 @@
 #     degrades loudly without a socket — automatic headless mode, not an error.
 #   · the retire itself fails (phase 5) → the fork is already deployed and
 #     verified; the announcement says to check Python's state.
+#
+# aliases: strict
+
 type Mode = string
 type TgCfg = record<token: string, chat_id: int>
 type PhaseOutcome = record<ok: bool, note: string>
 type RunState = record<mode: Mode, retire: string, quit_done: bool, retire_result: string, report: string, exit_code: int, log_path: string, repo: string, fork_dir: string, sock: string, token_file: string, tg_cfg: string, retire_script: string, drytag: string>
 type PhaseResult = record<state: RunState, outcome: PhaseOutcome>
 
+type Text = string
+type Message = string
+type PathText = string
+type PathTexts = list<PathText>
+type ScriptPath = string
+type DirPath = string
+type LabelText = string
+type UidText = string
+type NoteText = string
+type LineText = string
+type Lines = list<LineText>
+type JsonBody = string
+type Flag = bool
+type Count = int
+type ExitCode = int
+type Seconds = int
+type EpochSeconds = int
+type Pid = int
+type PidList = list<Pid>
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+type NumberedText = record<item: LineText, index: Count>
+type NumberedTexts = list<NumberedText>
+type FinalMessage = record<msg: Message, code: ExitCode>
+
 # ────────────────────────── typed utilities ──────────────────────────
-def log [st: RunState, msg: string]: nothing -> nothing {
-    let line = $"[(date now | format date "%Y-%m-%d %H:%M:%S")] ($msg)"
+def log [st: RunState, msg: Message]: nothing -> nothing {
+    let line: LineText = $"[(date now | format date "%Y-%m-%d %H:%M:%S")] ($msg)"
     print $line
     ($line + "\n") | save --append $st.log_path
 }
 
-def rpt [st: RunState, msg: string]: nothing -> RunState {
+def rpt [st: RunState, msg: Message]: nothing -> RunState {
     if ($st.report | is-empty) {
         $st | update report $msg
     } else {
@@ -100,7 +127,7 @@ def rpt [st: RunState, msg: string]: nothing -> RunState {
     }
 }
 
-def note-or-log [n: string]: nothing -> string {
+def note-or-log [n: NoteText]: nothing -> NoteText {
     if ($n | is-empty) { "check the log" } else { $n }
 }
 
@@ -109,11 +136,11 @@ def note-or-log [n: string]: nothing -> string {
 # nu's builtin ps keeps the old name on dead-but-unburied processes (the
 # defunct 20078 answered name==ZCode); the EXTERNAL ps answers <defunct> for
 # zombies and the exact comm "ZCode" excludes the Helpers. Only the live count.
-def zcode-running []: nothing -> bool {
+def zcode-running []: nothing -> Flag {
     (^ps -axo comm= | lines | any {|c| ($c | str trim) == "ZCode"})
 }
 
-def zcode-pids []: nothing -> list<int> {
+def zcode-pids []: nothing -> PidList {
     (^ps -axo pid=,comm= | lines | parse "{pid} {comm}" | where comm == ZCode | get pid)
 }
 
@@ -121,48 +148,49 @@ def zcode-pids []: nothing -> list<int> {
 # and launchd RESURRECTS it ~8 s after killing it (measured: SIGKILL 17:36:43 →
 # new instance 17:36:51). The only death that sticks is bootout: it kills AND
 # unregisters.
-def app-job-label []: nothing -> string {
+def app-job-label []: nothing -> LabelText {
     (^launchctl list | lines | where {|l| $l | str contains "application.dev.zcode"} | first | str trim | split row "\t" | last)
 }
 
 def bootout-app [st: RunState]: nothing -> nothing {
-    let label = (app-job-label)
+    let label: LabelText = (app-job-label)
     if ($label | is-empty) {
         log $st "WARN: launchd job of the app not found (already booted out?)"
         return
     }
-    let uid = (^id -u | str trim)
+    let uid: UidText = (^id -u | str trim)
     log $st $"launchctl bootout gui/($uid)/($label) — the death WITHOUT resurrection"
-    let r = (do { ^launchctl bootout $"gui/($uid)/($label)" } | complete)
+    let r: ShellRun = (do { ^launchctl bootout $"gui/($uid)/($label)" } | complete)
     if $r.exit_code != 0 {
         log $st $"WARN: bootout exit \($r.exit_code\): \(($r.stderr | str trim))\)"
     }
 }
 
-def plist-autorun [path: string]: nothing -> bool {
+def plist-autorun [path: PathText]: nothing -> Flag {
     if not ($path | path exists) { return false }
-    let rows = (open --raw $path | lines)
+    let rows: Lines = (open --raw $path | lines)
     # the exact key LINE (the repo's comment also says «RunAtLoad» — without
     # the <key> tag it does not count)
-    let hit = ($rows | enumerate | where {|r|
+    let hits: NumberedTexts = ($rows | enumerate | where {|r|
         ($r.item | str contains "<key>RunAtLoad</key>")
-    } | get -o 0)
-    if $hit == null { return false }
+    })
+    if ($hits | is-empty) { return false }
+    let hit: NumberedText = ($hits | first)
     # the value may live on the same line or on the next one
     if ($hit.item | str contains "<true/>") { return true }
-    let tail = ($rows | skip ($hit.index + 1) | first 1 | str join " ")
+    let tail: Text = ($rows | skip ($hit.index + 1) | first 1 | str join " ")
     ($tail | str contains "<true/>")
 }
 
-def is-exec [p: string]: nothing -> bool {
+def is-exec [p: PathText]: nothing -> Flag {
     (do { ^test -x $p } | complete | get exit_code) == 0
 }
 
 # Long-script runner: stdout AND stderr streamed live to the log (bash's
 # tee), exact exit code through complete. If the script does not even
 # launch (bash would give 127), it is logged and 127 is returned.
-def run-script [st: RunState, dir: string, script: string, ...args: string]: nothing -> int {
-    let r: record<exit_code: int> = try {
+def run-script [st: RunState, dir: DirPath, script: ScriptPath, ...args: string]: nothing -> ExitCode {
+    let r: ShellRun = try {
         do {
             cd $dir
             ^$script ...$args
@@ -172,7 +200,7 @@ def run-script [st: RunState, dir: string, script: string, ...args: string]: not
         }
     } catch {|e|
         log $st $"⚠ could not launch ($script) in ($dir): ($e.msg)"
-        {exit_code: 127}
+        {exit_code: 127, stdout: '', stderr: ''}
     }
     $r.exit_code
 }
@@ -184,124 +212,177 @@ def run-script [st: RunState, dir: string, script: string, ...args: string]: not
 # curl here bypasses any throttler of ours and sending inside the window
 # makes the penalty worse (the 4th one: 10465s). The truth stays in the log;
 # when the window expires, the bot's channels come back on their own.
-def cooldown-active []: nothing -> bool {
-    let files = [
+def cooldown-active []: nothing -> Flag {
+    let files: PathTexts = [
         $"($env.HOME)/.zcode/hooks/state/tg-cooldown"
         $"($env.HOME)/.zcode/hooks/state/tg-cooldown-firehose"
     ]
-    let now = (date now | format date "%s" | into int)
+    let now: EpochSeconds = (date now | format date "%s" | into int)
     $files | any {|f|
         ($f | path exists) and ((ls $f | get 0.modified | format date "%s" | into int) > $now)
     }
 }
 
-def announce [st: RunState, msg: string]: nothing -> nothing {
-    if $st.mode == "real" {
-        if not ($st.tg_cfg | path exists) {
-            log $st $"WARN: missing ($st.tg_cfg) — announcement discarded"
-            return
-        }
-        try {
-            let cfg: TgCfg = (open $st.tg_cfg)
-            if ($cfg.token | is-empty) or ($cfg.chat_id | is-empty) { return }
-            if (cooldown-active) {
-                log $st $"🔇 Telegram cooldown active — announcement suppressed, it stays in this log: ($msg)"
-                return
-            }
-            let body = ({chat_id: $cfg.chat_id, text: $msg} | to json)
-            do -i { http post -m 10sec -t application/json $"https://api.telegram.org/bot($cfg.token)/sendMessage" $body -r | ignore }
-        } catch {|_err| }   # the announcement NEVER breaks the run (the .sh doctrine)
-    } else {
+def announce [st: RunState, msg: Message]: nothing -> nothing {
+    if $st.mode != "real" {
         log $st $"[dryrun] telegram-suppressed: ($msg)"
+        return
     }
+    announce-real $st $msg
+}
+
+def announce-real [st: RunState, msg: Message]: nothing -> nothing {
+    if not ($st.tg_cfg | path exists) {
+        log $st $"WARN: missing ($st.tg_cfg) — announcement discarded"
+        return
+    }
+    try {
+        let cfg: TgCfg = (open $st.tg_cfg)
+        if ($cfg.token | is-empty) or ($cfg.chat_id | is-empty) { return }
+        announce-post $st $cfg $msg
+    } catch {|_err| }   # the announcement NEVER breaks the run (the .sh doctrine)
+}
+
+def announce-post [st: RunState, cfg: TgCfg, msg: Message]: nothing -> nothing {
+    if (cooldown-active) {
+        log $st $"🔇 Telegram cooldown active — announcement suppressed, it stays in this log: ($msg)"
+        return
+    }
+    let body: JsonBody = ({chat_id: $cfg.chat_id, text: $msg} | to json)
+    do -i { http post -m 10sec -t application/json $"https://api.telegram.org/bot($cfg.token)/sendMessage" $body -r | ignore }
+}
+
+def reopen-if-needed [st: RunState]: nothing -> RunState {
+    if (zcode-running) {
+        log $st "the app is already running — nothing to reopen"
+        return $st
+    }
+    log $st "best-effort: reopening the app (the one in /Applications, whatever it is) so Damian is not left without ZCode"
+    try { ^open -a ZCode } catch {|_e| }   # best-effort: the .sh's || true
+    $st
 }
 
 # The failure handler: announce per doctrine + best-effort reopen + state
 # + exit_code 3 in the state (main does the single exit and logs the final line).
-def fail [st: RunState, phase: string, detail: string]: nothing -> RunState {
+def fail [st: RunState, phase: Message, detail: Message]: nothing -> RunState {
     log $st $"✗ FAIL [($phase)] ($detail)"
     if $phase == "phase 5 (retire)" {
         announce $st $"❌ Auto deploy FAILED at ($phase) — ($detail). The fork is already deployed and verified; check the state of Python \(the retire failed midway\)."
     } else {
         announce $st $"❌ Auto deploy FAILED at ($phase) — ($detail). Python stays alive, no rollback needed."
     }
-    let st = if ($st.mode == "real") and $st.quit_done {
-        if (zcode-running) {
-            log $st "the app is already running — nothing to reopen"
-            $st
-        } else {
-            log $st "best-effort: reopening the app (the one in /Applications, whatever it is) so Damian is not left without ZCode"
-            try { ^open -a ZCode } catch {|_e| }   # best-effort: the .sh's || true
-            $st
-        }
-    } else {
-        $st
-    }
-    let st = (rpt $st $"($phase) FAIL")
-    announce $st $"state: ($st.report)"
-    $st | update exit_code 3
+    let reopened: RunState = if ($st.mode == "real") and $st.quit_done { reopen-if-needed $st } else { $st }
+    let reported: RunState = (rpt $reopened $"($phase) FAIL")
+    announce $reported $"state: ($reported.report)"
+    $reported | update exit_code 3
 }
 
 # ───────────────────────────── phase 0: sanity ─────────────────────────────
+# One leg of phase 0, as a value: the fetch either passes or fails the phase.
+def fetch-leg [st: RunState, r: ShellRun]: nothing -> PhaseOutcome {
+    if $r.exit_code == 0 {
+        log $st "fetch OK"
+        return {ok: true, note: ""}
+    }
+    if $st.mode == "real" {
+        return {ok: false, note: "git fetch failed (network?)"}
+    }
+    log $st "WARN (dryrun tolerates it): git fetch failed — comparing against a possibly old origin/damian"
+    {ok: true, note: ""}
+}
+
+# The cutover's own launchd job converges to the repo (30/10: RunAtLoad
+# was true and EVERY boot fired --real by itself — the owner lived it).
+# The loaded copy re-arms from the repo IF its RunAtLoad differs: the
+# deploy stays kickstart-triggerable, never bootstrap-triggered.
+# THE CONVERGENCE IS A SIDE EFFECT: it can never kill a deploy
+# (30/10: a cell-path over the plist XML blew up the whole sanity —
+# measured and fixed; now the whole block runs in try and reads raw text).
+def plist-convergence [repo_plist: PathText, loaded_plist: PathText]: nothing -> Text {
+    if ($env.HOME | is-empty) or not ($repo_plist | path exists) {
+        return "WARN: could not verify the cutover's plist (repo or HOME absent)"
+    }
+    # the plist is XML: RunAtLoad is read by LINES (a structural cell
+    # path over the parsed XML blows up — measured; and this nu's
+    # str contains has no -r)
+    let repo_autorun: Flag = (plist-autorun $repo_plist)
+    let loaded_autorun: Flag = (plist-autorun $loaded_plist)
+    if $loaded_autorun == $repo_autorun {
+        return "the cutover's plist: loaded copy == repo ✓"
+    }
+    rearm-plist $repo_plist $loaded_plist $repo_autorun $loaded_autorun
+}
+
+def rearm-plist [src: PathText, dst: PathText, repo_autorun: Flag, loaded_autorun: Flag]: nothing -> Text {
+    let note: Message = $"the cutover's plist diverges (loaded RunAtLoad=($loaded_autorun), repo=($repo_autorun)) — re-arming from the repo"
+    let dst_dir: PathText = ($dst | path dirname)
+    mkdir $dst_dir
+    cp $src $dst
+    let uid: UidText = (^id -u | str trim)
+    do { ^launchctl bootout $"gui/($uid)/com.zcode.deploy-fork" } | complete
+    sleep 1sec
+    let bs: ShellRun = (do { ^launchctl bootstrap $"gui/($uid)" $dst } | complete)
+    if $bs.exit_code == 0 {
+        return $"the cutover's plist re-armed from the repo (RunAtLoad=($repo_autorun) — kickstart-only) ✓"
+    }
+    $"WARN: plist bootstrap failed ($bs.stderr | str trim) — the deploy continues; check by hand"
+}
+
 def phase0-sanity [st: RunState]: nothing -> PhaseResult {
     log $st "── phase 0/6: sanity"
     if (($st.fork_dir + "/.git") | path type) != "dir" {
-        let note = $"($st.fork_dir) is not a git repo"
+        let note: Message = $"($st.fork_dir) is not a git repo"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
     if not (is-exec ($st.fork_dir + "/scripts/build-install.nu")) {
-        let note = "missing an executable build-install.nu in the fork"
+        let note: Message = "missing an executable build-install.nu in the fork"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
     if not (is-exec ($st.fork_dir + "/scripts/verify-deploy.nu")) {
-        let note = "missing an executable verify-deploy.nu in the fork"
+        let note: Message = "missing an executable verify-deploy.nu in the fork"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
 
     log $st "git fetch origin (fork)..."
-    let fetch = (do { ^git -C $st.fork_dir fetch origin --quiet } | complete)
-    if $fetch.exit_code == 0 {
-        log $st "fetch OK"
-    } else if $st.mode == "real" {
-        let note = "git fetch failed (network?)"
-        log $st $"✗ ($note)"
-        return {state: $st, outcome: {ok: false, note: $note}}
-    } else {
-        log $st "WARN (dryrun tolerates it): git fetch failed — comparing against a possibly old origin/damian"
+    let fetch: ShellRun = (do { ^git -C $st.fork_dir fetch origin --quiet } | complete)
+    let fetched: PhaseOutcome = (fetch-leg $st $fetch)
+    if not $fetched.ok {
+        log $st $"✗ ($fetched.note)"
+        return {state: $st, outcome: $fetched}
     }
 
-    let brr = (do { ^git -C $st.fork_dir rev-parse --abbrev-ref HEAD } | complete)
+    let brr: ShellRun = (do { ^git -C $st.fork_dir rev-parse --abbrev-ref HEAD } | complete)
     if $brr.exit_code != 0 {
         return {state: $st, outcome: {ok: false, note: ""}}   # note-or-log → "check the log", like the .sh
     }
-    let locr = (do { ^git -C $st.fork_dir rev-parse HEAD } | complete)
+    let locr: ShellRun = (do { ^git -C $st.fork_dir rev-parse HEAD } | complete)
     if $locr.exit_code != 0 {
         return {state: $st, outcome: {ok: false, note: ""}}
     }
-    let remr = (do { ^git -C $st.fork_dir rev-parse origin/damian } | complete)
+    let remr: ShellRun = (do { ^git -C $st.fork_dir rev-parse origin/damian } | complete)
     if $remr.exit_code != 0 {
-        let note = "origin/damian does not exist"
+        let note: Message = "origin/damian does not exist"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
-    let br = ($brr.stdout | str trim)
-    let loc = ($locr.stdout | str trim)
-    let rem = ($remr.stdout | str trim)
+    let br: Text = ($brr.stdout | str trim)
+    let loc: Text = ($locr.stdout | str trim)
+    let rem: Text = ($remr.stdout | str trim)
     log $st $"fork: branch=($br) HEAD=($loc | str substring 0..8) origin/damian=($rem | str substring 0..8)"
     if $br != "damian" {
-        let note = $"the fork is on '($br)', not on damian"
+        let note: Message = $"the fork is on '($br)', not on damian"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
     if $loc != $rem {
-        let note = "local HEAD != origin/damian — push/update before the deploy"
+        let note: Message = "local HEAD != origin/damian — push/update before the deploy"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
-    let porc = (do { ^git -C $st.fork_dir status --porcelain } | complete | get stdout)
+    let porc: Text = (do { ^git -C $st.fork_dir status --porcelain } | complete | get stdout)
     if not ($porc | is-empty) {
         log $st "WARN: the fork's working tree is dirty — build-install compiles the CURRENT TREE, not only the commit"
     }
@@ -309,112 +390,83 @@ def phase0-sanity [st: RunState]: nothing -> PhaseResult {
     # launchctl: the .sh avoided grep -q because of a SIGPIPE race with
     # pipefail; in nu `lines | where` consumes all the input by design — the
     # race does not exist.
-    let lc = (do { ^launchctl list } | complete)
+    let lc: ShellRun = (do { ^launchctl list } | complete)
     if ($lc.stdout | lines | where {|l| $l | str contains "com.zcode.bot-daemon"} | length) > 0 {
         log $st "bot daemon (com.zcode.bot-daemon): loaded in launchctl ✓"
     } else {
-        let note = "com.zcode.bot-daemon is NOT loaded — retiring Python would leave Telegram with no bot"
+        let note: Message = "com.zcode.bot-daemon is NOT loaded — retiring Python would leave Telegram with no bot"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
 
-    let st = if (is-exec $st.retire_script) {
+    let retired: RunState = if (is-exec $st.retire_script) {
         log $st "retire-python.nu present and executable → retire=on"
         $st | update retire "on"
     } else {
         log $st $"WARN: ($st.retire_script) missing \(B3b?\) → retire=skip: the run STOPS after the verification, saying so"
         $st | update retire "skip"
     }
-    if not ($st.tg_cfg | path exists) {
-        log $st $"WARN: missing ($st.tg_cfg) — the Telegram announcements are discarded"
+    if not ($retired.tg_cfg | path exists) {
+        log $retired $"WARN: missing ($retired.tg_cfg) — the Telegram announcements are discarded"
     }
 
-    # The cutover's own launchd job converges to the repo (30/10: RunAtLoad
-    # was true and EVERY boot fired --real by itself — the owner lived it).
-    # The loaded copy re-arms from the repo IF its RunAtLoad differs: the
-    # deploy stays kickstart-triggerable, never bootstrap-triggered.
-    let plist_repo = ($st.repo + "/scripts/com.zcode.deploy-fork.plist")
-    let plist_loaded = ($env.HOME + "/Library/LaunchAgents/com.zcode.deploy-fork.plist")
-    # THE CONVERGENCE IS A SIDE EFFECT: it can never kill a deploy
-    # (30/10: a cell-path over the plist XML blew up the whole sanity —
-    # measured and fixed; now the whole block runs in try and reads raw text).
-    let convergence = (try {
-        if ($env.HOME | is-empty) or not ($plist_repo | path exists) {
-            "WARN: could not verify the cutover's plist (repo or HOME absent)"
-        } else {
-            # the plist is XML: RunAtLoad is read by LINES (a structural cell
-            # path over the parsed XML blows up — measured; and this nu's
-            # str contains has no -r)
-            let repo_autorun = (plist-autorun $plist_repo)
-            let loaded_autorun = (plist-autorun $plist_loaded)
-            if $loaded_autorun != $repo_autorun {
-                let note = $"the cutover's plist diverges (loaded RunAtLoad=($loaded_autorun), repo=($repo_autorun)) — re-arming from the repo"
-                let dst_dir = ($plist_loaded | path dirname)
-                mkdir $dst_dir
-                cp $plist_repo $plist_loaded
-                let uid = (^id -u | str trim)
-                do { ^launchctl bootout $"gui/($uid)/com.zcode.deploy-fork" } | complete
-                sleep 1sec
-                let bs = (do { ^launchctl bootstrap $"gui/($uid)" $plist_loaded } | complete)
-                if $bs.exit_code == 0 {
-                    $"the cutover's plist re-armed from the repo (RunAtLoad=($repo_autorun) — kickstart-only) ✓"
-                } else {
-                    $"WARN: plist bootstrap failed ($bs.stderr | str trim) — the deploy continues; check by hand"
-                }
-            } else {
-                "the cutover's plist: loaded copy == repo ✓"
-            }
-        }
+    let plist_repo: PathText = ($retired.repo + "/scripts/com.zcode.deploy-fork.plist")
+    let plist_loaded: PathText = ($env.HOME + "/Library/LaunchAgents/com.zcode.deploy-fork.plist")
+    let convergence: Text = (try {
+        plist-convergence $plist_repo $plist_loaded
     } catch {|err|
         $"WARN: the plist convergence failed and does NOT stop the deploy: ($err | to json -r)"
     })
-    {state: $st, outcome: {ok: true, note: ""}}
+    {state: $retired, outcome: {ok: true, note: ""}}
 }
 
 # ────────────────────────────── phase 1: quit ────────────────────────────────
 # The death ladder, reusable (phase 1 and phase 2's retry when the app
 # reappears during the build — measured: the human reopens it to look).
-def quit-ladder [st: RunState]: nothing -> record<ok: bool, note: string> {
-    log $st "quit graceful (osascript) — in this app it usually only closes the window..."
-    let osa = (do { ^osascript -e 'tell application "ZCode" to quit' } | complete)
-    if $osa.exit_code != 0 {
-        log $st "WARN: osascript failed (was it already closed?)"
+def wait-until-dead [w: Seconds, limit: Seconds]: nothing -> Seconds {
+    mut elapsed: Seconds = $w
+    while ($elapsed < $limit) and (zcode-running) {
+        sleep 1sec
+        $elapsed = ($elapsed + 1)
     }
-    mut w = 0
-    while ($w < 15) and (zcode-running) { sleep 1sec; $w += 1 }
+    $elapsed
+}
+
+def close-by-ladder [st: RunState, w: Seconds]: nothing -> Seconds {
     if not (zcode-running) {
         log $st $"ZCode closed gracefully \(($w)s\)"
-    } else {
-        log $st $"alive after ($w)s graceful \(grey dot: app in background\) — rung 2: BOOTOUT"
-        bootout-app $st
-        while ($w < 25) and (zcode-running) { sleep 1sec; $w += 1 }
-        if (zcode-running) {
-            let pids = (zcode-pids)
-            let pids_str = ($pids | each {|p| $p | into string } | str join " ")
-            log $st $"alive after bootout — rung 3: SIGTERM to ($pids_str)"
-            try { kill ...$pids } catch {|_e| }
-            while ($w < 35) and (zcode-running) { sleep 1sec; $w += 1 }
-            if (zcode-running) {
-                let pids9 = (zcode-pids)
-                let pids9_str = ($pids9 | each {|p| $p | into string } | str join " ")
-                log $st $"alive after SIGTERM — rung 4: SIGKILL \(kill -s 9\) to ($pids9_str)"
-                try { kill -s 9 ...$pids9 } catch {|_e| }
-            }
-        }
+        return $w
     }
+    log $st $"alive after ($w)s graceful \(grey dot: app in background\) — rung 2: BOOTOUT"
+    bootout-app $st
+    let after_bootout: Seconds = (wait-until-dead $w 25)
+    if not (zcode-running) { return $after_bootout }
+    let pids: PidList = (zcode-pids)
+    let pids_str: Text = ($pids | each {|p| $p | into string } | str join " ")
+    log $st $"alive after bootout — rung 3: SIGTERM to ($pids_str)"
+    try { kill ...$pids } catch {|_e| }
+    let after_term: Seconds = (wait-until-dead $after_bootout 35)
+    if not (zcode-running) { return $after_term }
+    let pids9: PidList = (zcode-pids)
+    let pids9_str: Text = ($pids9 | each {|p| $p | into string } | str join " ")
+    log $st $"alive after SIGTERM — rung 4: SIGKILL \(kill -s 9\) to ($pids9_str)"
+    try { kill -s 9 ...$pids9 } catch {|_e| }
+    $after_term
+}
+
+def anti-resurrection [st: RunState, w: Seconds]: nothing -> Seconds {
     # Anti-resurrection watch: launchd revived the app 8 s after a
     # SIGKILL (measured). If it reappears, one more bootout turns it off for good.
-    while ($w < 50) {
-        if not (zcode-running) { break }
-        sleep 1sec; $w += 1
-    }
+    let watched: Seconds = (wait-until-dead $w 50)
+    if not (zcode-running) { return $watched }
+    log $st "resurrected (launchd) — bootout of the new instance"
+    bootout-app $st
+    wait-until-dead $watched 65
+}
+
+def final-ladder-outcome [st: RunState, w: Seconds]: nothing -> PhaseOutcome {
     if (zcode-running) {
-        log $st "resurrected (launchd) — bootout of the new instance"
-        bootout-app $st
-        while ($w < 65) and (zcode-running) { sleep 1sec; $w += 1 }
-    }
-    if (zcode-running) {
-        let note = $"ZCode is still alive after ($w)s, bootout, SIGTERM and SIGKILL"
+        let note: Message = $"ZCode is still alive after ($w)s, bootout, SIGTERM and SIGKILL"
         log $st $"✗ ($note)"
         return {ok: false, note: $note}
     }
@@ -422,18 +474,30 @@ def quit-ladder [st: RunState]: nothing -> record<ok: bool, note: string> {
     {ok: true, note: ""}
 }
 
+def quit-ladder [st: RunState]: nothing -> PhaseOutcome {
+    log $st "quit graceful (osascript) — in this app it usually only closes the window..."
+    let osa: ShellRun = (do { ^osascript -e 'tell application "ZCode" to quit' } | complete)
+    if $osa.exit_code != 0 {
+        log $st "WARN: osascript failed (was it already closed?)"
+    }
+    let after_grace: Seconds = (wait-until-dead 0 15)
+    let after_ladder: Seconds = (close-by-ladder $st $after_grace)
+    let after_watch: Seconds = (anti-resurrection $st $after_ladder)
+    final-ladder-outcome $st $after_watch
+}
+
 def phase1-quit [st: RunState]: nothing -> PhaseResult {
     if $st.mode != "real" {
-        let running = if (zcode-running) { "YES it is running (it would close it)" } else { "it is not running (nothing to close)" }
+        let running: Text = if (zcode-running) { "YES it is running (it would close it)" } else { "it is not running (nothing to close)" }
         log $st $"[dryrun] SKIP phase 1: osascript quit \(only closes the window\) → ≤15 s → bootout of the launchd job \(death without resurrection\) → SIGTERM → SIGKILL → 15 s of anti-resurrection watch. Today ZCode ($running)."
         return {state: $st, outcome: {ok: true, note: ""}}
     }
-    let r = (quit-ladder $st)
+    let r: PhaseOutcome = (quit-ladder $st)
     if not $r.ok {
         return {state: $st, outcome: {ok: false, note: $r.note}}
     }
-    let st = ($st | update quit_done true)
-    {state: $st, outcome: {ok: true, note: ""}}
+    let quit_state: RunState = ($st | update quit_done true)
+    {state: $quit_state, outcome: {ok: true, note: ""}}
 }
 
 # ──────────────────────────── phase 2: build + swap ──────────────────────────
@@ -443,38 +507,43 @@ def phase2-build [st: RunState]: nothing -> PhaseResult {
         return {state: $st, outcome: {ok: true, note: ""}}
     }
     log $st "build+swap: scripts/build-install.nu --yes (this takes minutes)..."
-    let rc = (run-script $st $st.fork_dir "./scripts/build-install.nu" -- --yes)
-    if ($rc != 0) and (zcode-running) {
-        log $st "the app REAPPEARED during the build (someone opened it to look 😉 — incident 17:48) — re-quit and retry the swap \(cached build\)"
-        let q = (quit-ladder $st)
-        if not $q.ok {
-            let note = $"it reappeared during the build and the re-quit failed: ($q.note)"
-            log $st $"✗ ($note)"
-            return {state: $st, outcome: {ok: false, note: $note}}
-        }
-        let rc2 = (run-script $st $st.fork_dir "./scripts/build-install.nu" -- --yes)
-        if $rc2 != 0 {
-            let note = $"build-install.nu exit ($rc2) on the retry \(the old app stays in /Applications — I reopen it\)"
-            log $st $"✗ ($note)"
-            return {state: $st, outcome: {ok: false, note: $note}}
-        }
-        log $st "build+swap OK ✓ on the retry (build-install itself already reopened the app and announced the swap)"
-        return {state: $st, outcome: {ok: true, note: "retry after reappearance"}}
+    let rc: ExitCode = (run-script $st $st.fork_dir "./scripts/build-install.nu" -- --yes)
+    if $rc == 0 {
+        log $st "build+swap OK ✓ (build-install itself already reopened the app and announced the swap)"
+        return {state: $st, outcome: {ok: true, note: ""}}
     }
-    if $rc != 0 {
-        let note = $"build-install.nu exit ($rc) \(the old app stays in /Applications — I reopen it\)"
+    if not (zcode-running) {
+        let note: Message = $"build-install.nu exit ($rc) \(the old app stays in /Applications — I reopen it\)"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
-    log $st "build+swap OK ✓ (build-install itself already reopened the app and announced the swap)"
-    {state: $st, outcome: {ok: true, note: ""}}
+    log $st "the app REAPPEARED during the build (someone opened it to look 😉 — incident 17:48) — re-quit and retry the swap \(cached build\)"
+    let q: PhaseOutcome = (quit-ladder $st)
+    if not $q.ok {
+        let note: Message = $"it reappeared during the build and the re-quit failed: ($q.note)"
+        log $st $"✗ ($note)"
+        return {state: $st, outcome: {ok: false, note: $note}}
+    }
+    let rc2: ExitCode = (run-script $st $st.fork_dir "./scripts/build-install.nu" -- --yes)
+    if $rc2 != 0 {
+        let note: Message = $"build-install.nu exit ($rc2) on the retry \(the old app stays in /Applications — I reopen it\)"
+        log $st $"✗ ($note)"
+        return {state: $st, outcome: {ok: false, note: $note}}
+    }
+    log $st "build+swap OK ✓ on the retry (build-install itself already reopened the app and announced the swap)"
+    {state: $st, outcome: {ok: true, note: "retry after reappearance"}}
 }
 
 # ───────────────────────────── phase 3: reopen ───────────────────────────────
+def presence-label [p: PathText]: nothing -> Text {
+    if ($p | path exists) { return "PRESENT (pre-deploy orphan: the real run sweeps it)" }
+    "absent"
+}
+
 def phase3-reopen [st: RunState]: nothing -> PhaseResult {
     if $st.mode != "real" {
-        let sock_state = if ($st.sock | path exists) { "PRESENT (pre-deploy orphan: the real run sweeps it)" } else { "absent" }
-        let token_state = if ($st.token_file | path exists) { "PRESENT (pre-deploy orphan: the real run sweeps it)" } else { "absent" }
+        let sock_state: Text = (presence-label $st.sock)
+        let token_state: Text = (presence-label $st.token_file)
         log $st $"[dryrun] SKIP phase 3: open -a ZCode \(build-install already opens it; belt-and-suspenders\) + poll ≤90 s \(every 2 s\) for daemon-local.sock AND daemon-local.token. Today: sock ($sock_state), token ($token_state)."
         return {state: $st, outcome: {ok: true, note: ""}}
     }
@@ -486,21 +555,21 @@ def phase3-reopen [st: RunState]: nothing -> PhaseResult {
         ^open -a ZCode
     }
     log $st "waiting for the daemon-local socket+token (≤90 s, poll 2 s)..."
-    mut w = 0
-    mut found = false
+    mut w: Seconds = 0
+    mut found: Flag = false
     while $w < 90 {
         if (($st.sock | path type) == "socket") and (($st.token_file | path type) == "file") {
             $found = true
             break
         }
         sleep 2sec
-        $w += 2
+        $w = ($w + 2)
     }
     if $found {
         log $st $"socket+token present ✓ \(($w)s\) — the fork host raised the channel"
         return {state: $st, outcome: {ok: true, note: ""}}
     }
-    let note = "the host did not create daemon-local.sock/token in 90 s (ZCODE_DAEMON_LOCAL_CHANNEL=0? gate closed in the Bots dialog?)"
+    let note: Message = "the host did not create daemon-local.sock/token in 90 s (ZCODE_DAEMON_LOCAL_CHANNEL=0? gate closed in the Bots dialog?)"
     log $st $"✗ ($note)"
     {state: $st, outcome: {ok: false, note: $note}}
 }
@@ -509,13 +578,13 @@ def phase3-reopen [st: RunState]: nothing -> PhaseResult {
 # nu has no raw sockets → an external python3 AF_UNIX handshake, extracted
 # verbatim from the .sh (same hello→hello_ok protocol, its own 10 s timeout).
 def smoke-hello [st: RunState]: nothing -> PhaseResult {
-    let token = (try { open $st.token_file | str trim } catch {|_e| "" })
+    let token: Text = (try { open $st.token_file | str trim } catch {|_e| "" })
     if ($token | is-empty) {
-        let note = $"could not read ($st.token_file)"
+        let note: Message = $"could not read ($st.token_file)"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
-    let py = 'import socket, sys
+    let py: Text = 'import socket, sys
 sock_path = sys.argv[1]
 token = sys.stdin.read().strip()
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -528,17 +597,17 @@ except Exception as e:
     print("smoke error: %s" % e)
     sys.exit(1)
 '
-    let tool = "python3 AF_UNIX (the spec §5 handshake with its own timeout — nu has no raw sockets, see the header; token through stdin)"
-    let r = (do { $token | ^/usr/bin/python3 -c $py $st.sock } | complete)
-    let out = ($r.stdout | str trim)
+    let tool: Text = "python3 AF_UNIX (the spec §5 handshake with its own timeout — nu has no raw sockets, see the header; token through stdin)"
+    let r: ShellRun = (do { $token | ^/usr/bin/python3 -c $py $st.sock } | complete)
+    let out: Text = ($r.stdout | str trim)
     log $st $"smoke via ($tool)"
-    let shown = if ($out | is-empty) { "(no response)" } else { $out }
+    let shown: Text = if ($out | is-empty) { "(no response)" } else { $out }
     log $st $"smoke ← ($shown)"
     if ($out | str contains '"type":"hello_ok"') {
         log $st "handshake hello_ok ✓ — the daemon-local channel is alive"
         return {state: $st, outcome: {ok: true, note: ""}}
     }
-    let note = $"the smoke did not see hello_ok \(response: ($shown)\)"
+    let note: Message = $"the smoke did not see hello_ok \(response: ($shown)\)"
     log $st $"✗ ($note)"
     {state: $st, outcome: {ok: false, note: $note}}
 }
@@ -550,9 +619,9 @@ def phase4-verify [st: RunState]: nothing -> PhaseResult {
         return {state: $st, outcome: {ok: true, note: ""}}
     }
     log $st "the fork's verify-deploy.nu..."
-    let rc = (run-script $st $st.fork_dir "./scripts/verify-deploy.nu")
+    let rc: ExitCode = (run-script $st $st.fork_dir "./scripts/verify-deploy.nu")
     if $rc != 0 {
-        let note = $"verify-deploy.nu FAIL \(exit ($rc)\)"
+        let note: Message = $"verify-deploy.nu FAIL \(exit ($rc)\)"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
@@ -560,24 +629,26 @@ def phase4-verify [st: RunState]: nothing -> PhaseResult {
 }
 
 # ───────────────────────────── phase 5: retire ───────────────────────────────
-def phase5-retire [st: RunState]: nothing -> PhaseResult {
-    if $st.mode != "real" {
-        if $st.retire == "on" {
-            log $st $"[dryrun] SKIP phase 5: \(cd ($st.repo) && scripts/retire-python.nu\) — present and executable; it would capture its output right here and its exit code."
-        } else {
-            log $st "[dryrun] SKIP phase 5: retire=skip (the B3b scripts/retire-python.nu is missing) — in --real the run stops HERE, after the verification, telling the owner over Telegram."
-        }
+def dry-retire [st: RunState]: nothing -> PhaseResult {
+    if $st.retire == "on" {
+        log $st $"[dryrun] SKIP phase 5: \(cd ($st.repo) && scripts/retire-python.nu\) — present and executable; it would capture its output right here and its exit code."
         return {state: ($st | update retire_result "skip (dryrun)"), outcome: {ok: true, note: ""}}
     }
+    log $st "[dryrun] SKIP phase 5: retire=skip (the B3b scripts/retire-python.nu is missing) — in --real the run stops HERE, after the verification, telling the owner over Telegram."
+    {state: ($st | update retire_result "skip (dryrun)"), outcome: {ok: true, note: ""}}
+}
+
+def phase5-retire [st: RunState]: nothing -> PhaseResult {
+    if $st.mode != "real" { return (dry-retire $st) }
     if $st.retire != "on" {
         log $st $"retire=skip — I stop after the verification: ($st.retire_script) MISSING \(B3b\). The fork stays deployed and verified; Python stays alive."
         announce $st "⚠️ Fork deployed and verified ✓, but scripts/retire-python.nu is MISSING — I stop here: Python stays alive."
         return {state: ($st | update retire_result "skip (missing script)"), outcome: {ok: true, note: ""}}
     }
     log $st "retire: scripts/retire-python.nu (output captured below)..."
-    let rc = (run-script $st $st.repo "./scripts/retire-python.nu")
+    let rc: ExitCode = (run-script $st $st.repo "./scripts/retire-python.nu")
     if $rc != 0 {
-        let note = $"retire-python.nu exit ($rc)"
+        let note: Message = $"retire-python.nu exit ($rc)"
         log $st $"✗ ($note)"
         return {state: $st, outcome: {ok: false, note: $note}}
     }
@@ -587,7 +658,7 @@ def phase5-retire [st: RunState]: nothing -> PhaseResult {
 
 # ───────────────────────────── phase 6: final ────────────────────────────────
 def phase6-final [st: RunState]: nothing -> RunState {
-    let m: record<msg: string, code: int> = match {retire_result: $st.retire_result, mode: $st.mode} {
+    let m: FinalMessage = match {retire_result: $st.retire_result, mode: $st.mode} {
         {retire_result: "done"} => {msg: $"🏁 Kotlin bot 100% — Python retired. [($st.report)]", code: 0}
         {mode: "real"} => {msg: $"⚠️ Fork deployed and verified; retire PENDING \(retire-python.nu missing\) — Python stays alive. [($st.report)]", code: 4}
         _ => {msg: $"full rehearsal — nothing was touched. [($st.report)]", code: 0}
@@ -599,42 +670,42 @@ def phase6-final [st: RunState]: nothing -> RunState {
 
 # ─────────────────────────── the cutover (main loop) ─────────────────────────
 def cutover [st0: RunState]: nothing -> RunState {
-    let r0 = (phase0-sanity $st0)
+    let r0: PhaseResult = (phase0-sanity $st0)
     if not $r0.outcome.ok { return (fail $r0.state "phase 0 (sanity)" (note-or-log $r0.outcome.note)) }
-    let st = (rpt $r0.state $"f0 sanity OK \(retire=($r0.state.retire)\)")
-    announce $st $"✅ Sanity OK: fork on origin/damian, Kotlin daemon running, retire=($st.retire). Phase 1/6: closing ZCode."
+    let st1: RunState = (rpt $r0.state $"f0 sanity OK \(retire=($r0.state.retire)\)")
+    announce $st1 $"✅ Sanity OK: fork on origin/damian, Kotlin daemon running, retire=($st1.retire). Phase 1/6: closing ZCode."
 
-    let r1 = (phase1-quit $st)
+    let r1: PhaseResult = (phase1-quit $st1)
     if not $r1.outcome.ok { return (fail $r1.state "phase 1 (quit)" (note-or-log $r1.outcome.note)) }
-    let st = (rpt $r1.state $"f1 quit OK($st.drytag)")
-    announce $st "✅ ZCode closed. Phase 2/6: fork build+swap (minutes — do NOT open ZCode until the next notice; if you do, I close it and retry on my own)."
+    let st2: RunState = (rpt $r1.state $"f1 quit OK($st1.drytag)")
+    announce $st2 "✅ ZCode closed. Phase 2/6: fork build+swap (minutes — do NOT open ZCode until the next notice; if you do, I close it and retry on my own)."
 
-    let r2 = (phase2-build $st)
+    let r2: PhaseResult = (phase2-build $st2)
     if not $r2.outcome.ok { return (fail $r2.state "phase 2 (build+swap)" (note-or-log $r2.outcome.note)) }
-    let st = (rpt $r2.state $"f2 build+swap OK($st.drytag)")
-    announce $st "✅ Fork installed. Phase 3/6: reopen and wait for the daemon-local socket (≤90 s)."
+    let st3: RunState = (rpt $r2.state $"f2 build+swap OK($st2.drytag)")
+    announce $st3 "✅ Fork installed. Phase 3/6: reopen and wait for the daemon-local socket (≤90 s)."
 
-    let r3 = (phase3-reopen $st)
+    let r3: PhaseResult = (phase3-reopen $st3)
     if not $r3.outcome.ok { return (fail $r3.state "phase 3 (reopen)" (note-or-log $r3.outcome.note)) }
-    let st = (rpt $r3.state $"f3 reopen OK \(sock+token\)($st.drytag)")
-    announce $st "✅ App reopened, socket+token present. Phase 4/6: verify-deploy + hello smoke."
+    let st4: RunState = (rpt $r3.state $"f3 reopen OK \(sock+token\)($st3.drytag)")
+    announce $st4 "✅ App reopened, socket+token present. Phase 4/6: verify-deploy + hello smoke."
 
-    let r4 = (phase4-verify $st)
+    let r4: PhaseResult = (phase4-verify $st4)
     if not $r4.outcome.ok { return (fail $r4.state "phase 4 (verify)" (note-or-log $r4.outcome.note)) }
-    let st = (rpt $r4.state $"f4 verify+smoke OK($st.drytag)")
+    let st5: RunState = (rpt $r4.state $"f4 verify+smoke OK($st4.drytag)")
 
-    let r5 = (phase5-retire $st)
+    let r5: PhaseResult = (phase5-retire $st5)
     if not $r5.outcome.ok { return (fail $r5.state "phase 5 (retire)" (note-or-log $r5.outcome.note)) }
-    let st = match $r5.state.retire_result {
+    let st6: RunState = match $r5.state.retire_result {
         "done" => {
-            let s = (rpt $r5.state "f5 retire OK")
+            let s: RunState = (rpt $r5.state "f5 retire OK")
             announce $s "✅ Python retired. Phase 6/6: close-out."
             $s
         }
         "skip (missing script)" => (rpt $r5.state "f5 retire SKIP (missing script)")
         _ => (rpt $r5.state "f5 retire SKIP (dryrun)")
     }
-    phase6-final $st
+    phase6-final $st6
 }
 
 def init-state [mode: Mode]: nothing -> RunState {
@@ -642,9 +713,9 @@ def init-state [mode: Mode]: nothing -> RunState {
     if not ($mode in [dryrun real]) {
         error make {msg: $"invalid mode: ($mode) — expected dryrun or real"}
     }
-    let home = $nu.home-dir
-    let repo = ($env.CURRENT_FILE | path dirname | path dirname)
-    let ts = (date now | format date "%Y%m%d-%H%M%S")
+    let home: PathText = ($nu.home-dir | into string)
+    let repo: PathText = ($env.CURRENT_FILE | path dirname | path dirname | into string)
+    let ts: Text = (date now | format date "%Y%m%d-%H%M%S")
     {
         mode: $mode,
         retire: "skip",
@@ -654,7 +725,7 @@ def init-state [mode: Mode]: nothing -> RunState {
         exit_code: 0,
         log_path: $"/tmp/deploy-fork-and-retire-($ts).log",
         repo: $repo,
-        fork_dir: ($env.FORK_DIR? | default $"($home)/Projects/ZCode"),
+        fork_dir: ($env.FORK_DIR? | default $"($home)/Projects/ZCode" | into string),
         sock: $"($env.ZCODE_DATA_BASE_DIR? | default $"($home)/.zcode")/daemon-local.sock",
         token_file: $"($env.ZCODE_DATA_BASE_DIR? | default $"($home)/.zcode")/daemon-local.token",
         tg_cfg: $"($home)/.zcode/telegram-remote.json",
@@ -666,28 +737,27 @@ def init-state [mode: Mode]: nothing -> RunState {
 # nu (main) parses the flags: --help auto; an unknown flag → a parser error
 # (rc 1 — bash's «2 usage» is not replicable, see the header). The default
 # is dryrun: zero destructive actions unless --real is explicit.
-def main [
-    --real    # the real run (quit→build→reopen→verify→retire + Telegram)
-    --dryrun  # default: phase 0 real (read-only), phases 1-6 narrated without touching anything
-]: nothing -> nothing {
+# --real: the real run (quit→build→reopen→verify→retire + Telegram).
+# --dryrun: the default — phase 0 real (read-only), phases 1-6 narrated, nothing touched.
+def main [--real, --dryrun]: nothing -> nothing {
     let mode: Mode = if $real { "real" } else { "dryrun" }
     let st: RunState = (init-state $mode)
-    let st = if $st.mode == "dryrun" { $st | update drytag " (SKIP dryrun)" } else { $st }
-    log $st $"════ deploy-fork-and-retire — mode: ($st.mode) ════"
-    log $st $"fork: ($st.fork_dir) · bot repo: ($st.repo) · log: ($st.log_path)"
-    if $st.mode == "dryrun" {
-        log $st "DRYRUN: real (read-only) sanity + narration — NO quit, NO build/swap, NO open, NO retire, NO Telegram."
+    let started: RunState = if $st.mode == "dryrun" { $st | update drytag " (SKIP dryrun)" } else { $st }
+    log $started $"════ deploy-fork-and-retire — mode: ($started.mode) ════"
+    log $started $"fork: ($started.fork_dir) · bot repo: ($started.repo) · log: ($started.log_path)"
+    if $started.mode == "dryrun" {
+        log $started "DRYRUN: real (read-only) sanity + narration — NO quit, NO build/swap, NO open, NO retire, NO Telegram."
     }
-    announce $st $"🤖 Auto deploy \(($st.mode)\): daemon-local channel — phase 0/6 sanity..."
+    announce $started $"🤖 Auto deploy \(($started.mode)\): daemon-local channel — phase 0/6 sanity..."
 
     # The equivalent of bash's EXIT trap: one single final line, for ALL
     # the exits (0/3/4 of the automaton; 1 for the unexpected, like set -e).
-    let code = try {
-        let st2 = (cutover $st)
-        log $st2 $"── exit rc=($st2.exit_code) \(log: ($st2.log_path)\)"
-        $st2.exit_code
+    let code: ExitCode = try {
+        let done: RunState = (cutover $started)
+        log $done $"── exit rc=($done.exit_code) \(log: ($done.log_path)\)"
+        $done.exit_code
     } catch {|e|
-        log $st $"── exit rc=1 \(log: ($st.log_path)\) — unexpected error: ($e.msg)"
+        log $started $"── exit rc=1 \(log: ($started.log_path)\) — unexpected error: ($e.msg)"
         1
     }
     exit $code

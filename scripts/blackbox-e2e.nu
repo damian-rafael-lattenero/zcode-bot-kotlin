@@ -13,40 +13,88 @@
 # Token: $env.ZBB_TOKEN, else ~/.zcode/telegram-remote.json (READ-ONLY —
 # the daemon's own config, never written here).
 # Optional send test: $env.ZBB_TEST_CHAT_ID (skip silently when absent).
+#
+# aliases: strict
 
-const API = "https://api.telegram.org"
-const REMOTE_CONFIG = "~/.zcode/telegram-remote.json"
-
+type UrlText = string
+type PathText = string
+type Message = string
+type DetailText = string
+type Flag = bool
+type TokenText = string
+type ChatIdText = string
+type MethodText = string
+type UserName = string
+type UserId = string
+type MessageId = string
+type MarkText = string
+type TgReply = record<ok: Flag, url: UrlText, username: UserName, id: UserId, message_id: MessageId>
 type Check = record<name: string, ok: bool, detail: string>
+type Checks = list<Check>
 
-# The token: env first, the daemon's config (read-only) as fallback.
-def resolve_token []: nothing -> string {
-    if ($env | get --optional ZBB_TOKEN) != null {
-        return ($env.ZBB_TOKEN | str trim)
+const API: UrlText = "https://api.telegram.org"
+const REMOTE_CONFIG: PathText = "~/.zcode/telegram-remote.json"
+
+# boundary: the Bot API answers untrusted JSON; parse_reply reads every field once.
+type HttpJson = any
+
+# The wire shape every reply is parsed into exactly once.
+def parse_reply [raw: HttpJson]: nothing -> TgReply {
+    let ok: Flag = (($raw | get --optional ok | default false) == true)
+    let result: HttpJson = ($raw | get --optional result | default {})
+    {
+        ok: $ok
+        url: ($result | get --optional url | default "" | into string)
+        username: ($result | get --optional username | default "" | into string)
+        id: ($result | get --optional id | default "" | into string)
+        message_id: ($result | get --optional message_id | default "" | into string)
     }
-    let cfg = ($REMOTE_CONFIG | path expand)
-    if ($cfg | path exists) {
-        let parsed = (open --raw $cfg | from json)
-        let tok = ($parsed | get --optional token)
-        if $tok != null and ($tok | str trim) != "" {
-            return ($tok | str trim)
-        }
-    }
-    ""
 }
 
-# One Bot API call, parsed; null when Telegram says no (never an exception).
-def tg [token: string, method: string]: nothing -> any {
-    try {
+# The token: env first, the daemon's config (read-only) as fallback.
+def resolve_token []: nothing -> TokenText {
+    let present: Flag = (($env | get --optional ZBB_TOKEN) != null)
+    if $present {
+        return ($env.ZBB_TOKEN | into string | str trim)
+    }
+    let cfg: PathText = ($REMOTE_CONFIG | path expand | into string)
+    if not ($cfg | path exists) { return "" }
+    let parsed: HttpJson = (try { open --raw $cfg | from json } catch { {} })
+    let tok: TokenText = ($parsed | get --optional token | default "" | into string)
+    if ($tok | is-empty) { return "" }
+    $tok | str trim
+}
+
+# One Bot API call, parsed; an unreachable wire is ok=false (never an exception).
+def tg [token: TokenText, method: MethodText]: nothing -> TgReply {
+    let raw: HttpJson = (try {
         http get $"($API)/bot($token)/($method)"
     } catch {
         null
-    }
+    })
+    parse_reply $raw
 }
 
-def render [checks: list<Check>]: nothing -> nothing {
+def webhook_detail [hook: TgReply, ok: Flag]: nothing -> DetailText {
+    if not $ok { return "getWebhookInfo failed" }
+    if ($hook.url | is-empty) { return "no webhook set — long-polling, as the daemon speaks it" }
+    $"UNEXPECTED webhook url=($hook.url) — the daemon polls; who set this?"
+}
+
+# The ONE permitted write: a send-only hello to the owner's TEST chat.
+def test_send_check [token: TokenText, chat: ChatIdText]: nothing -> Check {
+    let sent: TgReply = (tg $token $"sendMessage?chat_id=($chat)&text=:blackbox-e2e%20hello%20—the%20wire%20is%20alive")
+    let detail: DetailText = (if $sent.ok {
+        $"delivered message_id=($sent.message_id) to ($chat)"
+    } else {
+        "sendMessage failed — chat id wrong or bot blocked?"
+    })
+    {name: "sendMessage (test chat)", ok: $sent.ok, detail: $detail}
+}
+
+def render [checks: Checks]: nothing -> nothing {
     for c in $checks {
-        let mark = (if $c.ok { "PASS" } else { "FAIL" })
+        let mark: MarkText = (if $c.ok { "PASS" } else { "FAIL" })
         print $"($mark)  ($c.name) — ($c.detail)"
     }
 }
@@ -77,46 +125,28 @@ def checklist []: nothing -> nothing {
 }
 
 def main []: nothing -> nothing {
-    let token = (resolve_token)
-    if $token == "" {
+    let token: TokenText = (resolve_token)
+    if ($token | is-empty) {
         print "SKIP  no token — export ZBB_TOKEN (or let the script read ~/.zcode/telegram-remote.json read-only)"
         checklist
         exit 1
     }
 
-    let me = (tg $token "getMe")
-    let me_ok = ($me != null and $me.ok? == true)
-    let me_detail = (if $me_ok { $"bot @($me.result.username?) id=($me.result.id?)" } else { "getMe failed — token dead or wire down?" })
+    let me: TgReply = (tg $token "getMe")
+    let me_detail: DetailText = (if $me.ok { $"bot @($me.username) id=($me.id)" } else { "getMe failed — token dead or wire down?" })
 
-    let hook = (tg $token "getWebhookInfo")
-    let hook_ok = ($hook != null and $hook.ok? == true)
-    let url = (if $hook_ok { $hook.result.url? } else { null })
-    let hook_detail = (if $hook_ok {
-        if $url == null or $url == "" {
-            "no webhook set — long-polling, as the daemon speaks it"
-        } else {
-            $"UNEXPECTED webhook url=($url) — the daemon polls; who set this?"
-        }
-    } else {
-        "getWebhookInfo failed"
-    })
+    let hook: TgReply = (tg $token "getWebhookInfo")
+    let hook_detail: DetailText = (webhook_detail $hook $hook.ok)
 
-    # The ONE permitted write: a send-only hello to the owner's TEST chat.
-    # Skipped entirely (no check row) when no test chat id is exported.
-    let test_chat = ($env | get --optional ZBB_TEST_CHAT_ID)
-    let send_check: list<Check> = (if $test_chat != null {
-        let sent = (tg $token $"sendMessage?chat_id=($test_chat)&text=:blackbox-e2e%20hello%20—the%20wire%20is%20alive")
-        let sent_ok = ($sent != null and $sent.ok? == true)
-        let sent_detail = (if $sent_ok { $"delivered message_id=($sent.result.message_id?) to ($test_chat)" } else { "sendMessage failed — chat id wrong or bot blocked?" })
-        [{name: "sendMessage (test chat)", ok: $sent_ok, detail: $sent_detail}]
-    } else {
-        []
-    })
+    # The ONE permitted write. Skipped entirely (no check row) when no test
+    # chat id is exported.
+    let test_chat: ChatIdText = ($env | get --optional ZBB_TEST_CHAT_ID | default "" | into string)
+    let send_checks: Checks = (if ($test_chat | is-empty) { [] } else { [(test_send_check $token $test_chat)] })
 
-    let checks: list<Check> = ([
-        {name: "getMe (identity)", ok: $me_ok, detail: $me_detail},
-        {name: "getWebhookInfo (poll surface)", ok: $hook_ok, detail: $hook_detail},
-    ] ++ $send_check)
+    let checks: Checks = ([
+        {name: "getMe (identity)", ok: $me.ok, detail: $me_detail},
+        {name: "getWebhookInfo (poll surface)", ok: $hook.ok, detail: $hook_detail},
+    ] ++ $send_checks)
 
     render $checks
     checklist

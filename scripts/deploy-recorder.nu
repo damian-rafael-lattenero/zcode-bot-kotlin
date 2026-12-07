@@ -7,16 +7,29 @@
 # into ~/.zcode/bot-recordings/ (never inside any repo).
 #
 # Migrated from deploy-recorder.sh on 2026-11-02.
+#
+# aliases: strict
 
 use /Users/lattenero/Scripts/lib/deploy.nu *
 
-const LABEL: string = "com.zcode.bot-recorder"
+type LabelText = string
+type RepoPath = path
+type HomePath = path
+type DestPath = path
+type RecordingsPath = path
+type BuiltPath = path
+type RecorderPath = path
+type TraceName = path
+type TraceKind = string
+type TraceTable = table<name: TraceName, type: TraceKind, size: filesize, modified: datetime>
+
+const LABEL: LabelText = "com.zcode.bot-recorder"
 
 def main []: nothing -> nothing {
-    let repo: path = ($env.FILE_PWD | path dirname)
-    let home: path = $nu.home-dir
-    let dest: path = ($home | path join ".zcode/bot-recorder")
-    let recordings: path = ($home | path join ".zcode/bot-recordings")
+    let repo: RepoPath = ($env.FILE_PWD | path dirname)
+    let home: HomePath = $nu.home-dir
+    let dest: DestPath = ($home | path join ".zcode/bot-recorder")
+    let recordings: RecordingsPath = ($home | path join ".zcode/bot-recordings")
 
     step "building (Gradle daemon on 25)"
     cd $repo
@@ -26,17 +39,17 @@ def main []: nothing -> nothing {
     mkdir $dest
     mkdir $recordings
     rm -rf ($dest | path join "bin") ($dest | path join "lib")
-    let built: path = ($repo | path join "modules/recorder/build/install/recorder")
+    let built: BuiltPath = ($repo | path join "modules/recorder/build/install/recorder")
     ^/bin/cp -R $"($built)/." $"($dest)/"
 
     step $"LaunchAgent ($LABEL)"
     bootstrap-agent $repo $LABEL
 
     step "first pass (manual)"
-    let recorder: path = ($dest | path join "bin/recorder")
+    let recorder: RecorderPath = ($dest | path join "bin/recorder")
     ^$recorder --state-dir ($home | path join ".zcode/hooks/state") --out-dir $recordings
 
-    let traces: table = (ls $recordings | where name =~ 'replay-.*\.jsonl$' | sort-by modified -r)
+    let traces: TraceTable = (ls $recordings | where name =~ 'replay-.*\.jsonl$' | sort-by modified -r)
     if ($traces | length) == 0 {
         die $"no replay trace written under ($recordings)"
     }
