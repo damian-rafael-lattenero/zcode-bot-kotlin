@@ -63,7 +63,7 @@ def now_epoch []: nothing -> EpochSeconds {
 
 # One attempt's verdict, as a value: did it deliver, what failed, how long
 # to wait. The loop applies it; no branch nests inside another.
-def response_step [resp: TgAnswer]: nothing -> SendStep {
+export def response_step [resp: TgAnswer]: nothing -> SendStep {
     if ($resp.ok? == true) {
         return {delivered: true, error: '', wait_s: 0}
     }

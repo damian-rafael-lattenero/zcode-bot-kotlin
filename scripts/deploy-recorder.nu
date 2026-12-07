@@ -21,9 +21,18 @@ type BuiltPath = path
 type RecorderPath = path
 type TraceName = path
 type TraceKind = string
+type TraceText = string
+type Flag = bool
 type TraceTable = table<name: TraceName, type: TraceKind, size: filesize, modified: datetime>
 
 const LABEL: LabelText = "com.zcode.bot-recorder"
+
+# The day-file filter, as a predicate: only replay-*.jsonl traces count.
+# `ls` answers full paths, so the basename is what the pattern is written
+# against. Exported so the filter is a value a test can pin.
+export def is-replay-trace [name: TraceText]: nothing -> Flag {
+    (($name | path basename) =~ 'replay-.*\.jsonl$')
+}
 
 def main []: nothing -> nothing {
     let repo: RepoPath = ($env.FILE_PWD | path dirname)
@@ -49,7 +58,7 @@ def main []: nothing -> nothing {
     let recorder: RecorderPath = ($dest | path join "bin/recorder")
     ^$recorder --state-dir ($home | path join ".zcode/hooks/state") --out-dir $recordings
 
-    let traces: TraceTable = (ls $recordings | where name =~ 'replay-.*\.jsonl$' | sort-by modified -r)
+    let traces: TraceTable = (ls $recordings | where {|row| is-replay-trace $row.name} | sort-by modified -r)
     if ($traces | length) == 0 {
         die $"no replay trace written under ($recordings)"
     }

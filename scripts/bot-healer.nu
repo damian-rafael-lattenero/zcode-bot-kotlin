@@ -51,7 +51,7 @@ const DEPLOY_GRACE_S: Seconds = 900
 
 # The type aliases (the owner's 22/11 law): the shapes read once, the
 # signatures spell the name.
-type HealPlan = record<act: Flag, why: ReasonText, action: HealAction, quiet: Flag>
+export type HealPlan = record<act: Flag, why: ReasonText, action: HealAction, quiet: Flag>
 
 # boundary: ~/.zcode/telegram-remote.json is untrusted JSON; read once and its fields are parsed below.
 type TgJson = any
@@ -103,7 +103,7 @@ def log_line [log: PathText, message: Message]: nothing -> nothing {
 # Guard clauses by law (anti-pattern #4 — the happy path stays flat;
 # these are ordered preconditions, never a dispatch chain).
 # (Testable from the REPL without touching launchd.)
-def decide [
+export def decide [
     hb_age: Seconds,
     deploy_in_flight: Flag,
     since_last_heal: Seconds,

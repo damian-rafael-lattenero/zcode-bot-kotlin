@@ -34,8 +34,6 @@ type PathText = string
 type Message = string
 type ShellRun = record<exit_code: int, stdout: string, stderr: string>
 type TmpPath = path
-type SelfPath = path
-type LibPath = path
 type Beacon = record<epoch: int, iso: string, daemon_log_age_s: int, poller_silent_s: int, beacon_version: int>
 type BeaconPlan = record<down: Flag, reason: Text>
 
@@ -51,9 +49,7 @@ const POLLER_OFFSET: PathText = "~/.zcode/hooks/state/tg-offset"
 # be down then, so a fresh marker keeps the check green (the healer's rule).
 const DEPLOY_MARKER: PathText = "~/.zcode/bot-kotlin/state/deploying"
 
-const SELF: SelfPath = (path self)
-const DECISION_LIB: LibPath = ($SELF | path dirname | path join "lib/beacon-decision.nu")
-source $DECISION_LIB
+use lib/beacon-decision.nu *
 
 def expanded [path: PathText]: nothing -> PathText {
     $path | path expand | into string
@@ -72,7 +68,7 @@ def file_epoch [path: PathText]: nothing -> EpochSeconds {
 
 # Age in seconds. An absent file is infinitely old: a bot that never wrote a
 # cursor never heard the phone — exactly the case this script exists for.
-def file_age_s [path: PathText, now: EpochSeconds]: nothing -> Seconds {
+export def file_age_s [path: PathText, now: EpochSeconds]: nothing -> Seconds {
     let m: EpochSeconds = (file_epoch $path)
     if $m < 0 { return 999999999 }
     $now - $m
@@ -87,6 +83,12 @@ def heartbeat_url []: nothing -> Text {
     let path: PathText = (expanded $HEARTBEAT_URL_FILE)
     if not ($path | path exists) { return "" }
     open --raw $path | str trim
+}
+
+# The ping's target, as a value: /fail is the whole reason this script can
+# say "the Mac is alive but the bot cannot hear Telegram" on its own.
+export def heartbeat-target [url: Text, telegram_down: Flag]: nothing -> Text {
+    if $telegram_down { $"($url)/fail" } else { $url }
 }
 
 # One ping per run. The success ping proves the Mac reached the outside
@@ -105,7 +107,7 @@ def ping_heartbeat [url: Text, telegram_down: Flag, reason: Text]: nothing -> no
         log_line "heartbeat SKIP: no ~/.zcode/bot-kotlin/heartbeat.url"
         return
     }
-    let target: Text = if $telegram_down { $"($url)/fail" } else { $url }
+    let target: Text = (heartbeat-target $url $telegram_down)
     let curl_cfg: Text = $"url = \"($target)\"\n"
     let res: ShellRun = ($curl_cfg | ^curl -fsS --retry 2 --retry-delay 2 --max-time 8 -K - | complete)
     let body: Text = ($res.stdout | str trim)

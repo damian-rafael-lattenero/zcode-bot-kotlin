@@ -59,8 +59,8 @@ const ASKERS: Names = ["sudo", "security", "installer", "osascript", "codesign",
 
 # The type aliases (the owner's 22/11 law): the shapes read once, the
 # signatures spell the name.
-type Presence = record<alive: Flag, pid: Pid, name: Name>
-type EpisodeState = record<open: Flag, pid: Pid, name: Name, started_s: EpochSeconds, started_clock: Stamp, notified: EpochSeconds, repinged: Flag, dismissed: Flag>
+export type Presence = record<alive: Flag, pid: Pid, name: Name>
+export type EpisodeState = record<open: Flag, pid: Pid, name: Name, started_s: EpochSeconds, started_clock: Stamp, notified: EpochSeconds, repinged: Flag, dismissed: Flag>
 type SentinelPlan = record<action: ActionText, quiet: Flag, episode: EpisodeState>
 type SelfTestCase = record<name: Text, got: CaseValue, want: CaseValue>
 type SelfTestCases = list<SelfTestCase>
@@ -165,14 +165,14 @@ def alert_plan [present: Presence, now: EpochSeconds]: nothing -> SentinelPlan {
     }
 }
 
-def decide [episode: EpisodeState, present: Presence, now: EpochSeconds]: nothing -> SentinelPlan {
+export def decide [episode: EpisodeState, present: Presence, now: EpochSeconds]: nothing -> SentinelPlan {
     if not $present.alive { return (dead_plan $episode) }
     if ($episode.open) and ($episode.pid == $present.pid) { return (open_plan $episode $now) }
     alert_plan $present $now
 }
 
 # BSD ps elapsed ("[[dd-]hh:]mm:ss") to seconds — the young-process signal.
-def etime_to_s [e: Elapsed]: nothing -> Seconds {
+export def etime_to_s [e: Elapsed]: nothing -> Seconds {
     let parts: ElapsedParts = ($e | split row "-")
     let days: DayCount = (if ($parts | length) > 1 { $parts | first | into int } else { 0 })
     let hms: SecondsParts = ($parts | last | split row ":" | each {|x| $x | into int })

@@ -16,7 +16,7 @@ type ChecksPath = string
 type Flag = bool
 type ShellRun = record<exit_code: int, stdout: string, stderr: string>
 type ToolCheck = record<name: ToolName, path: ChecksPath>
-type ToolChecks = list<ToolCheck>
+export type ToolChecks = list<ToolCheck>
 
 const NODE: ToolPath = "/opt/homebrew/bin/node"
 const CHROME: ToolPath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -29,6 +29,17 @@ def install-shiki [tools: ToolsPath]: nothing -> nothing {
         print -e $installed.stderr
         error make { msg: "carbon: npm install failed — the bot will paint silicon cards" }
     }
+}
+
+# The check table as a value: node/chrome are SYSTEM binaries (absolute —
+# launchd's PATH is narrow), the renderer pair lives under the tools dir.
+export def tool-checks [tools: ToolsPath]: nothing -> ToolChecks {
+    [
+        { name: "node", path: $NODE }
+        { name: "chrome", path: $CHROME }
+        { name: "render.mjs", path: ($tools | path join "render.mjs" | into string) }
+        { name: "shiki", path: ($tools | path join "node_modules/shiki" | into string) }
+    ]
 }
 
 def main []: nothing -> nothing {
@@ -44,12 +55,7 @@ def main []: nothing -> nothing {
         install-shiki $tools
     }
 
-    let checks: ToolChecks = [
-        { name: "node", path: $NODE }
-        { name: "chrome", path: $CHROME }
-        { name: "render.mjs", path: ($tools | path join "render.mjs" | into string) }
-        { name: "shiki", path: ($tools | path join "node_modules/shiki" | into string) }
-    ]
+    let checks: ToolChecks = (tool-checks $tools)
     for check in $checks {
         if not ($check.path | path exists) {
             error make { msg: $"carbon: missing ($check.name) at ($check.path)" }

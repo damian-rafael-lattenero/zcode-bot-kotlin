@@ -28,7 +28,7 @@ type UserName = string
 type UserId = string
 type MessageId = string
 type MarkText = string
-type TgReply = record<ok: Flag, url: UrlText, username: UserName, id: UserId, message_id: MessageId>
+export type TgReply = record<ok: Flag, url: UrlText, username: UserName, id: UserId, message_id: MessageId>
 type Check = record<name: string, ok: bool, detail: string>
 type Checks = list<Check>
 
@@ -39,7 +39,7 @@ const REMOTE_CONFIG: PathText = "~/.zcode/telegram-remote.json"
 type HttpJson = any
 
 # The wire shape every reply is parsed into exactly once.
-def parse_reply [raw: HttpJson]: nothing -> TgReply {
+export def parse_reply [raw: HttpJson]: nothing -> TgReply {
     let ok: Flag = (($raw | get --optional ok | default false) == true)
     let result: HttpJson = ($raw | get --optional result | default {})
     {
@@ -75,7 +75,7 @@ def tg [token: TokenText, method: MethodText]: nothing -> TgReply {
     parse_reply $raw
 }
 
-def webhook_detail [hook: TgReply, ok: Flag]: nothing -> DetailText {
+export def webhook_detail [hook: TgReply, ok: Flag]: nothing -> DetailText {
     if not $ok { return "getWebhookInfo failed" }
     if ($hook.url | is-empty) { return "no webhook set — long-polling, as the daemon speaks it" }
     $"UNEXPECTED webhook url=($hook.url) — the daemon polls; who set this?"
