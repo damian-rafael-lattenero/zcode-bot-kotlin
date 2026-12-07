@@ -4,30 +4,47 @@
 # Chrome and node are system binaries (absolute paths — launchd's PATH is
 # narrow); this script only proves they exist. The daemon falls back to the
 # silicon press when the tools are missing (the boot line says which).
+#
+# aliases: strict
 
-const NODE: string = "/opt/homebrew/bin/node"
-const CHROME: string = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-const NPM: string = "/opt/homebrew/bin/npm"
+type ToolPath = string
+type RepoPath = path
+type ToolsPath = path
+type SourcePath = path
+type ToolName = string
+type ChecksPath = string
+type Flag = bool
+type ShellRun = record<exit_code: int, stdout: string, stderr: string>
+type ToolCheck = record<name: ToolName, path: ChecksPath>
+type ToolChecks = list<ToolCheck>
+
+const NODE: ToolPath = "/opt/homebrew/bin/node"
+const CHROME: ToolPath = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+const NPM: ToolPath = "/opt/homebrew/bin/npm"
+
+def install-shiki [tools: ToolsPath]: nothing -> nothing {
+    print "carbon: installing shiki (the first run needs the network)..."
+    let installed: ShellRun = (do { ^$NPM install --prefix $tools --no-fund --no-audit --loglevel=error } | complete)
+    if $installed.exit_code != 0 {
+        print -e $installed.stderr
+        error make { msg: "carbon: npm install failed — the bot will paint silicon cards" }
+    }
+}
 
 def main []: nothing -> nothing {
-    let repo: path = ($env.FILE_PWD | path dirname)
-    let tools: path = ($nu.home-dir | path join ".zcode/bot-kotlin/tools/carbon")
-    let source: path = ($repo | path join "scripts/carbon")
+    let repo: RepoPath = ($env.FILE_PWD | path dirname)
+    let tools: ToolsPath = ($nu.home-dir | path join ".zcode/bot-kotlin/tools/carbon")
+    let source: SourcePath = ($repo | path join "scripts/carbon")
 
     mkdir $tools
     cp ($source | path join "render.mjs") $tools
     cp ($source | path join "package.json") $tools
 
     if not (($tools | path join "node_modules/shiki") | path exists) {
-        print "carbon: installing shiki (the first run needs the network)..."
-        let installed: record = (do { ^$NPM install --prefix $tools --no-fund --no-audit --loglevel=error } | complete)
-        if $installed.exit_code != 0 {
-            print -e $installed.stderr
-            error make { msg: "carbon: npm install failed — the bot will paint silicon cards" }
-        }
+        install-shiki $tools
     }
 
-    let checks: list<record<name: string, path: string>> = [
+    let checks: ToolChecks = [
         { name: "node", path: $NODE }
         { name: "chrome", path: $CHROME }
         { name: "render.mjs", path: ($tools | path join "render.mjs" | into string) }

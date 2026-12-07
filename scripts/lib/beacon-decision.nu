@@ -23,25 +23,32 @@
 # A deploy is SUPPOSED to leave the daemon down (deploy-daemon.nu writes
 # state/deploying for its whole run), so a fresh marker keeps the check green —
 # the same hands-off rule the healer obeys.
+#
+# aliases: strict
+
+type Seconds = int
+type Flag = bool
+type ReasonText = string
+type DownVerdict = record<down: Flag, reason: ReasonText>
 
 # Three silent minutes. The poller cycles every ~3 s and the bot's own apology
 # threshold is 60 s of mute; 180 s is 60 consecutive failed cycles, well past
 # any transient blip and short enough to still be a useful phone alert.
-const POLLER_SILENT_S: int = 180
+const POLLER_SILENT_S: Seconds = 180
 
 # The deploy window: a deploy longer than this with the bot still deaf IS an
 # outage worth ringing (the healer uses the same 900 s).
-const DEPLOY_GRACE_S: int = 900
+const DEPLOY_GRACE_S: Seconds = 900
 
 # True while a deploy owns the daemon: the marker's age is inside the window.
-export def deploy_in_flight [marker_age_s: int]: nothing -> bool {
+export def deploy_in_flight [marker_age_s: Seconds]: nothing -> Flag {
     $marker_age_s < $DEPLOY_GRACE_S
 }
 
 # THE decision, pure: every input is a value, every output is a record.
 # Guard clauses by law (anti-pattern #4 — the happy path stays flat; these are
 # ordered preconditions, never a dispatch chain). Testable from the REPL.
-export def decide_down [poller_silent_s: int, deploying: bool]: nothing -> record<down: bool, reason: string> {
+export def decide_down [poller_silent_s: Seconds, deploying: Flag]: nothing -> DownVerdict {
     if $deploying {
         return {down: false, reason: $"deploy in flight — poller silent ($poller_silent_s)s"}
     }
