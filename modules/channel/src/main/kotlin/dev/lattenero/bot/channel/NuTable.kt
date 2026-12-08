@@ -65,14 +65,15 @@ object NuTable {
         val lines = out.lines()
         if (lines.none { isRow(it) }) return null
         // the cursor walked as a fold: maximal runs of one KIND (prose vs table block)
-        val parts = lines.consecutiveRuns { a, b -> isTableish(a) == isTableish(b) }.map { run ->
-            if (isTableish(run.first())) renderTable(run)?.let { listOf(it) } else listOf(Segment.Prose(run))
-        }
+        val parts = lines
+            .consecutiveRuns { a, b -> (isRow(a) || isBorder(a)) == (isRow(b) || isBorder(b)) }
+            .map { run ->
+                val tableish = isRow(run.first()) || isBorder(run.first())
+                if (tableish) renderTable(run)?.let { listOf(it) } else listOf(Segment.Prose(run))
+            }
         if (parts.any { it == null }) return null
         return parts.filterNotNull().flatten()
     }
-
-    private fun isTableish(line: String): Boolean = isRow(line) || isBorder(line)
 
     private fun render(segment: Segment): String = when (segment) {
         is Segment.Prose -> segment.lines.joinToString("\n")
