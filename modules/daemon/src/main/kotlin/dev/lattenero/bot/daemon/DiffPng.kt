@@ -100,14 +100,18 @@ object DiffPng {
         val plan = DiffShot.rows(diff)
         if (plan.rows.isEmpty()) return false
         val sides = sidesOf(plan)
-        var cols = colsOf(plan)
-        var layout = Layout(title, sides, cols)
-        var scale = scaleFor(layout, plan)
-        while (cols > MIN_COLS && (layout.width + layout.height(plan)) * scale > PHOTO_CEILING) {
-            cols = maxOf(MIN_COLS, cols * FIT_SHRINK_NUM / FIT_SHRINK_DEN)
-            layout = Layout(title, sides, cols)
-            scale = scaleFor(layout, plan)
+        // the fit as a tail-recursive fold: narrow the column until the photo fits
+        // (or the floor is reached) — the sole case where a line wraps
+        tailrec fun fitted(cols: Int): Pair<Layout, Int> {
+            val layout = Layout(title, sides, cols)
+            val scale = scaleFor(layout, plan)
+            return if (cols > MIN_COLS && (layout.width + layout.height(plan)) * scale > PHOTO_CEILING) {
+                fitted(maxOf(MIN_COLS, cols * FIT_SHRINK_NUM / FIT_SHRINK_DEN))
+            } else {
+                layout to scale
+            }
         }
+        val (layout, scale) = fitted(colsOf(plan))
         val canvas = BufferedImage(layout.width * scale, layout.height(plan) * scale, BufferedImage.TYPE_INT_RGB)
         val g = canvas.createGraphics()
         try {

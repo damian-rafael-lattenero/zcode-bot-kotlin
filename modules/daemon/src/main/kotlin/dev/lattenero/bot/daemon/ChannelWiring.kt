@@ -1350,13 +1350,9 @@ internal fun wireChannel(
     // so a question asked while the daemon was down reaches the phone (the
     // board's requestId dedupe keeps ONE card when the store already knew it).
     val bootReattach: suspend () -> Unit = {
-        var waitedMs = 0L
-        while (!client.connected && waitedMs < BOOT_LADDER_WAIT_MS) {
-            delay(BOOT_LADDER_POLL_MS)
-            waitedMs += BOOT_LADDER_POLL_MS
-        }
+        val up = awaitChannelUp(client::connected)
         when {
-            !client.connected -> logger.info {
+            !up -> logger.info {
                 "boot re-attach skipped — the channel never came up in ${BOOT_LADDER_WAIT_MS}ms"
             }
 
@@ -1487,6 +1483,21 @@ private const val AUTH_DISMISSED_FILE = "auth-dismissed"
 /** The boot default ladder's bounded channel wait: a spaced poll, never a busy wait. */
 internal const val BOOT_LADDER_WAIT_MS = 30_000L
 internal const val BOOT_LADDER_POLL_MS = 2_000L
+
+/**
+ * THE BOOT GATE: the channel's [BOOT_LADDER_WAIT_MS] to come up, checked every
+ * [BOOT_LADDER_POLL_MS]. The wait is BOUNDED BY ITS OWN STEP COUNT — the
+ * deadline IS the mechanism (the client exposes no connection flow to await,
+ * so the spaced poll is the honest gate and the pause is the schedule's own).
+ */
+private suspend fun awaitChannelUp(connected: () -> Boolean): Boolean {
+    val steps = (BOOT_LADDER_WAIT_MS / BOOT_LADDER_POLL_MS).toInt()
+    repeat(steps) {
+        if (connected()) return true
+        delay(BOOT_LADDER_POLL_MS)
+    }
+    return connected()
+}
 
 /** ADR-019's append-only file (agent-brain's FileTailer owns the read side). */
 private const val BUS_FILE = "bus-events.jsonl"
@@ -1877,13 +1888,9 @@ private fun buildPoller(
     // failures speak. The channel waits bounded (a spaced poll, never a
     // busy wait); a channel that never comes up skips the ladder honestly.
     val bootLadder: suspend () -> Unit = {
-        var waitedMs = 0L
-        while (!client.connected && waitedMs < BOOT_LADDER_WAIT_MS) {
-            delay(BOOT_LADDER_POLL_MS)
-            waitedMs += BOOT_LADDER_POLL_MS
-        }
+        val up = awaitChannelUp(client::connected)
         when {
-            !client.connected -> logger.info {
+            !up -> logger.info {
                 "boot default ladder skipped — the channel never came up in ${BOOT_LADDER_WAIT_MS}ms"
             }
 

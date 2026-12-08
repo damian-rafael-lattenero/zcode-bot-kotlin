@@ -29,7 +29,7 @@ class WriteBudget(
      */
     suspend fun tryAcquire(): Boolean = mutex.withLock {
         val now = clock()
-        while (stamps.isNotEmpty() && now - stamps.first() >= windowMs) stamps.removeFirst()
+        prune(now)
         if (stamps.size >= capacity) return@withLock false
         stamps.addLast(now)
         true
@@ -42,9 +42,13 @@ class WriteBudget(
      * inside the breaker opened it — every render parked).
      */
     suspend fun hasRoom(): Boolean = mutex.withLock {
-        val now = clock()
-        while (stamps.isNotEmpty() && now - stamps.first() >= windowMs) stamps.removeFirst()
+        prune(clock())
         stamps.size < capacity
+    }
+
+    /** Drops the stamps that left the window: the deque is monotone, so they are exactly its head. */
+    private fun prune(now: Long) {
+        stamps.removeAll { now - it >= windowMs }
     }
 
     companion object {

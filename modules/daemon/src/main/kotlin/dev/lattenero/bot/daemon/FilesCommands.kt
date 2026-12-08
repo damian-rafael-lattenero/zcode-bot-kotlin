@@ -210,29 +210,28 @@ internal object MiniDiff {
             }
         }
         val out = mutableListOf<Op>()
-        var i = 0
-        var j = 0
-        while (i < n && j < m) {
+        // the backtrack as a tail-recursive walk: one op per step, the tails closed last
+        tailrec fun walk(i: Int, j: Int) {
             when {
+                i == n -> (j until m).forEach { k -> out.add(Op.Add(b[k])) }
+                j == m -> (i until n).forEach { k -> out.add(Op.Del(a[k])) }
                 a[i] == b[j] -> {
                     out.add(Op.Same(a[i]))
-                    i++
-                    j++
+                    walk(i + 1, j + 1)
                 }
 
                 dp[i + 1][j] >= dp[i][j + 1] -> {
                     out.add(Op.Del(a[i]))
-                    i++
+                    walk(i + 1, j)
                 }
 
                 else -> {
                     out.add(Op.Add(b[j]))
-                    j++
+                    walk(i, j + 1)
                 }
             }
         }
-        while (i < n) out.add(Op.Del(a[i++]))
-        while (j < m) out.add(Op.Add(b[j++]))
+        walk(0, 0)
         return out
     }
 }

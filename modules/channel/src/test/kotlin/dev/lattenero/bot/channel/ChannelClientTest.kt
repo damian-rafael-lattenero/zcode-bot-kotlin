@@ -1,5 +1,7 @@
 package dev.lattenero.bot.channel
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
@@ -18,30 +20,34 @@ import kotlin.test.assertTrue
  */
 class ChannelClientTest {
 
-    /** In-memory socket: every written line answered by the script; reads suspend until a line exists. */
+    /** In-memory socket: every written line answered by the script; reads SUSPEND on the channel until a line exists. */
     private class FakeTransport(var script: (String) -> List<String>) : ChannelTransport {
         val written = mutableListOf<String>()
-        private val incoming = ArrayDeque<String>()
+        private var incoming = Channel<String>(Channel.UNLIMITED)
+        /** The connect() grant — THE event the tests await instead of polling the session flag. */
+        val socketUp = CompletableDeferred<Unit>()
         var connectAnswer = true
         var open = false
 
         override suspend fun connect(): Boolean {
             open = connectAnswer
+            incoming = Channel(Channel.UNLIMITED) // a fresh socket per session
+            if (connectAnswer) socketUp.complete(Unit)
             return connectAnswer
         }
 
         override suspend fun writeLine(line: String) {
             written.add(line)
-            script(line).forEach(incoming::addLast)
+            script(line).forEach { incoming.trySend(it) }
         }
 
-        override suspend fun readLine(): String? {
-            while (incoming.isEmpty() && open) delay(10) // wait for the peer (test-only polling)
-            return incoming.removeFirstOrNull()
-        }
+        override suspend fun readLine(): String? =
+            incoming.tryReceive().getOrNull()
+                ?: if (open) incoming.receiveCatching().getOrNull() else null
 
         override fun shutdown() {
             open = false
+            incoming.close()
         }
     }
 
@@ -116,7 +122,7 @@ class ChannelClientTest {
         var answer: QueryAnswer? = null
         val job = launch {
             // the session must be UP before the query has a client to ride on
-            while (!client.connected) delay(10)
+            transport.socketUp.await()
             answer = client.query(ChannelQuery.Quota())
             transport.shutdown()
         }
@@ -142,7 +148,7 @@ class ChannelClientTest {
         val client = ChannelClient({ transport }, { token }, {}, onInboundResult = { results.add(it) })
         var receipt: InboundReceipt? = null
         val job = launch {
-            while (!client.connected) delay(10)
+            transport.socketUp.await()
             receipt = client.sendInbound("arreglá el login", "tg-99", 123L)
             delay(100)
             transport.shutdown() // the late result was served; end the session
@@ -173,7 +179,7 @@ class ChannelClientTest {
         val client = ChannelClient({ transport }, { token }, {}, onInboundResult = { results.add(it) })
         var answer: InboundAnswer? = null
         val job = launch {
-            while (!client.connected) delay(10)
+            transport.socketUp.await()
             answer = client.sendInboundAwait("/task task-9", "tg-7-bind", 5L)
             transport.shutdown()
         }
@@ -233,7 +239,11 @@ class ChannelClientTest {
             }
         }
         val events = mutableListOf<ServerFrame.StreamEvent>()
-        val client = ChannelClient({ transport }, { token }, onStreamEvent = { events.add(it) })
+        val firstEvent = CompletableDeferred<ServerFrame.StreamEvent>()
+        val client = ChannelClient({ transport }, { token }, onStreamEvent = { event ->
+            events.add(event)
+            firstEvent.complete(event)
+        })
         // feed one stream event then close: the garbage before it must not end the session
         transport.script = { line ->
             when {
@@ -246,7 +256,7 @@ class ChannelClientTest {
             }
         }
         val job = launch { client.session() }
-        while (events.isEmpty()) delay(10)
+        firstEvent.await() // the callback itself is the event
         transport.shutdown()
         job.join()
         assertEquals(1, events.size)

@@ -6,8 +6,12 @@ import kap.evalGraph
 import kap.repeat
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.util.logging.Logger
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
+
+/** The recorder's own log — JUL writes to stderr, the stream launchd captures. */
+private val log: Logger = Logger.getLogger("dev.lattenero.bot.recorder")
 
 /**
  * One-shot entry point:
@@ -30,37 +34,54 @@ import kotlin.time.Duration.Companion.seconds
 // distinguishing here (launchd logs it).
 @Suppress("TooGenericExceptionCaught")
 fun main(args: Array<String>) {
-    var stateDir = File(System.getProperty("user.home"), ".zcode/hooks/state")
-    var outDir = File(System.getProperty("user.home"), ".zcode/bot-recordings")
-    var capBytes = Recorder.DEFAULT_CAP_BYTES
-    var intervalSeconds = 0L
+    val cfg = parseArgs(args)
+    log.info("recorder: out=${cfg.outDir} cap=${cfg.capBytes} interval=${cfg.intervalSeconds}s")
 
-    var i = 0
-    while (i < args.size) {
-        when (args[i]) {
-            "--state-dir" -> stateDir = File(args.getValue(++i, "--state-dir"))
-            "--out-dir" -> outDir = File(args.getValue(++i, "--out-dir"))
-            "--cap-bytes" -> capBytes = args.getValue(++i, "--cap-bytes").toLong()
-            "--interval-seconds" -> intervalSeconds = args.getValue(++i, "--interval-seconds").toLong()
+    val recorder = Recorder(cfg.stateDir, cfg.outDir, cfg.capBytes)
+    runBlocking {
+        val pass = Kap {
+            val lines = recorder.runPass()
+            println("recorded $lines lines -> ${cfg.outDir}")
+        }
+        val loop =
+            if (cfg.intervalSeconds > 0) pass.repeat(Schedule.spaced(cfg.intervalSeconds.seconds)) else pass
+        loop.evalGraph()
+        // a failed pass propagates out of the loop: stderr + exit 1, launchd's log
+    }
+}
+
+/** The launch flags, parsed — one value, no vars: the flag walk is [parseArgs]'s own fold. */
+private data class RecorderArgs(
+    val stateDir: File,
+    val outDir: File,
+    val capBytes: Long,
+    val intervalSeconds: Long,
+)
+
+/** `--flag value` pairs, walked tail-recursively — an unknown flag refuses to start (exit 2). */
+private fun parseArgs(args: Array<String>): RecorderArgs {
+    val defaults = RecorderArgs(
+        stateDir = File(System.getProperty("user.home"), ".zcode/hooks/state"),
+        outDir = File(System.getProperty("user.home"), ".zcode/bot-recordings"),
+        capBytes = Recorder.DEFAULT_CAP_BYTES,
+        intervalSeconds = 0L,
+    )
+    tailrec fun walk(i: Int, acc: RecorderArgs): RecorderArgs = when {
+        i >= args.size -> acc
+        else -> when (args[i]) {
+            "--state-dir" -> walk(i + 2, acc.copy(stateDir = File(args.getValue(i + 1, "--state-dir"))))
+            "--out-dir" -> walk(i + 2, acc.copy(outDir = File(args.getValue(i + 1, "--out-dir"))))
+            "--cap-bytes" -> walk(i + 2, acc.copy(capBytes = args.getValue(i + 1, "--cap-bytes").toLong()))
+            "--interval-seconds" ->
+                walk(i + 2, acc.copy(intervalSeconds = args.getValue(i + 1, "--interval-seconds").toLong()))
+
             else -> {
                 System.err.println("unknown flag: ${args[i]}")
                 exitProcess(2)
             }
         }
-        i++
     }
-
-    val recorder = Recorder(stateDir, outDir, capBytes)
-    runBlocking {
-        val pass = Kap {
-            val lines = recorder.runPass()
-            println("recorded $lines lines -> $outDir")
-        }
-        val loop =
-            if (intervalSeconds > 0) pass.repeat(Schedule.spaced(intervalSeconds.seconds)) else pass
-        loop.evalGraph()
-        // a failed pass propagates out of the loop: stderr + exit 1, launchd's log
-    }
+    return walk(0, defaults)
 }
 
 private fun Array<String>.getValue(index: Int, flag: String): String =

@@ -135,32 +135,16 @@ object ToolOutputPages {
     }
 
     /** PURE CODE: the line verbatim, split only when it alone exceeds the page. */
-    private fun rawFragment(line: String, pageCp: Int): List<String> {
-        if (PyText.cpLength(line) <= pageCp) return listOf(line)
-        val out = mutableListOf<String>()
-        var rest = line
-        while (rest.isNotEmpty()) {
-            val piece = PyText.take(rest, pageCp)
-            out += piece
-            rest = rest.substring(piece.length)
-        }
-        return out
-    }
+    private fun rawFragment(line: String, pageCp: Int): List<String> =
+        if (PyText.cpLength(line) <= pageCp) listOf(line) else PyText.chunks(line, pageCp)
 
     private fun fragment(line: String, number: Int, pageCp: Int): List<String> {
         val prefix = number.toString().padStart(NUMBER_WIDTH) + NUMBER_SEP
         val room = (pageCp - PyText.cpLength(prefix)).coerceAtLeast(1)
         if (PyText.cpLength(line) <= room) return listOf(prefix + line)
-        val out = mutableListOf<String>()
-        var rest = line
-        var first = true
-        while (rest.isNotEmpty()) {
-            val piece = PyText.take(rest, room)
-            out += (if (first) prefix else BLANK_PREFIX) + piece
-            rest = rest.substring(piece.length)
-            first = false
+        return PyText.chunks(line, room).mapIndexed { i, piece ->
+            (if (i == 0) prefix else BLANK_PREFIX) + piece
         }
-        return out
     }
 
     private const val NUMBER_WIDTH = 4

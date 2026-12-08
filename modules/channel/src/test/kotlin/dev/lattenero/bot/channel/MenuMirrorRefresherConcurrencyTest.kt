@@ -74,7 +74,11 @@ class MenuMirrorRefresherConcurrencyTest {
         // keeps the registry consistent either way.
         val sealers = (0..1).map {
             launch(Dispatchers.Default) {
-                while (!writersDone.isCompleted) sealedSet.forEach { refresher.seal(it) }
+                // the hammering as a lazy sequence: rounds while the writers are live,
+                // each round yielding at the refresher's own suspension points
+                generateSequence(0) { round -> round + 1 }
+                    .takeWhile { !writersDone.isCompleted }
+                    .forEach { sealedSet.forEach { sid -> refresher.seal(sid) } }
             }
         }
 

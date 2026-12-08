@@ -25,43 +25,38 @@ object PyText {
     fun cpLength(s: String): Int = if (s.isEmpty()) 0 else s.codePointCount(0, s.length)
 
     /** Python slicing s[:n] — never splits a surrogate pair. */
-    fun take(s: String, n: Int): String {
-        if (n >= cpLength(s)) return s
-        val sb = StringBuilder()
-        var i = 0
-        var count = 0
-        while (i < s.length && count < n) {
-            val cp = s.codePointAt(i)
-            sb.appendCodePoint(cp)
-            i += Character.charCount(cp)
-            count++
+    fun take(s: String, n: Int): String =
+        if (n >= cpLength(s)) {
+            s
+        } else {
+            buildString { s.codePoints().limit(n.toLong()).forEach { appendCodePoint(it) } }
         }
-        return sb.toString()
+
+    /**
+     * The greedy slicing loop as a fold: consecutive [take] pieces until the
+     * string is exhausted — the pieces CONCATENATE to the whole, byte for byte.
+     */
+    fun chunks(s: String, n: Int): List<String> {
+        tailrec fun go(rest: String, acc: List<String>): List<String> {
+            if (rest.isEmpty()) return acc
+            val piece = take(rest, n)
+            return go(rest.substring(piece.length), acc + piece)
+        }
+        return go(s, emptyList())
     }
 
-    /** str.splitlines(): the FULL boundary set, not just \n. */
-    private val LINE_BOUNDARIES = charArrayOf(
-        '\n', '\r', '\u000B', '\u000C', '\u001C', '\u001D', '\u001E', '\u0085', '\u2028', '\u2029',
-    )
+    /** str.splitlines()'s FULL boundary set, not just \n — one source of truth. */
+    private const val LINE_BREAK_CHARS = "\n\r\u000B\u000C\u001C\u001D\u001E\u0085\u2028\u2029"
 
-    fun splitLines(s: String): List<String> {
-        if (s.isEmpty()) return emptyList()
-        val out = mutableListOf<String>()
-        val sb = StringBuilder()
-        var i = 0
-        while (i < s.length) {
-            val c = s[i]
-            if (c in LINE_BOUNDARIES) {
-                out.add(sb.toString())
-                sb.clear()
-                if (c == '\r' && i + 1 < s.length && s[i + 1] == '\n') i++
-            } else {
-                sb.append(c)
-            }
-            i++
-        }
-        if (sb.isNotEmpty()) out.add(sb.toString())
-        return out
+    /** The boundaries as one pattern: `\r\n` is a SINGLE boundary (alternation order is the law). */
+    private val LINE_BOUNDARY = Regex("\\r\\n|[$LINE_BREAK_CHARS]")
+
+    /** str.splitlines(): the FULL boundary set, not just \n. */
+    fun splitLines(s: String): List<String> = when {
+        s.isEmpty() -> emptyList()
+        // a text closing with a boundary has no trailing empty line (Python's rule)
+        s.last() in LINE_BREAK_CHARS -> s.split(LINE_BOUNDARY).dropLast(1)
+        else -> s.split(LINE_BOUNDARY)
     }
 
     /** Python str.strip() / s.isspace() whitespace set. */
@@ -112,13 +107,15 @@ object PyText {
     /** The longest RAW prefix whose ESCAPE fits [capHtml] (audit 20/10): binary search, esc() is monotone. */
     fun htmlClip(text: String, capHtml: Int): String {
         if (cpLength(esc(text)) <= capHtml) return text
-        var low = 0
-        var high = cpLength(text)
-        while (low < high) {
-            val mid = (low + high + 1) / 2
-            if (cpLength(esc(take(text, mid))) <= capHtml) low = mid else high = mid - 1
-        }
-        return take(text, low)
+        // the binary search as a tail-recursive fold: the invariant is the half-open window
+        tailrec fun deepestFit(low: Int, high: Int): Int =
+            if (low >= high) {
+                low
+            } else {
+                val mid = (low + high + 1) / 2
+                if (cpLength(esc(take(text, mid))) <= capHtml) deepestFit(mid, high) else deepestFit(low, mid - 1)
+            }
+        return take(text, deepestFit(0, cpLength(text)))
     }
 
     /** str(x or ""): null/JSON-null → "", strings as-is, numbers as their literal. */

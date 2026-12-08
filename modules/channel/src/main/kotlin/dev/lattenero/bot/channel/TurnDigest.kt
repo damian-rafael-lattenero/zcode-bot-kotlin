@@ -172,15 +172,22 @@ object TurnDigest {
                 segment.text,
             ).joinToString("\n\n")
             for ((isCode, language, chunk) in RichVoice.splitFences(full)) {
-                var rest = chunk.trim('\n')
-                while (rest.isNotEmpty()) {
-                    val piece = takeChunk(rest, preferLines = !isCode)
+                chunksOf(chunk.trim('\n'), preferLines = !isCode).forEach { piece ->
                     blocks += if (isCode) VoiceBlock.Code(piece, language) else VoiceBlock.Prose(piece)
-                    rest = rest.substring(piece.length)
                 }
             }
         }
         return pack(blocks)
+    }
+
+    /** The chunk's pieces at [RichVoice.BLOCK_CP] — consecutive [takeChunk]s to the whole. */
+    private fun chunksOf(text: String, preferLines: Boolean): List<String> {
+        tailrec fun go(rest: String, acc: List<String>): List<String> {
+            if (rest.isEmpty()) return acc
+            val piece = takeChunk(rest, preferLines)
+            return go(rest.substring(piece.length), acc + piece)
+        }
+        return go(text, emptyList())
     }
 
     /** The digest's first line — the receipt glyph (`📋` is the plan, `📖` the CoT). */
