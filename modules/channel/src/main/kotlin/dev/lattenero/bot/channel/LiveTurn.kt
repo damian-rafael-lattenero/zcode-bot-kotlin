@@ -402,10 +402,13 @@ object SimpleLineDiffer : LineDiffer {
     override fun of(oldText: String, newText: String): Pair<Int, Int> {
         val a = oldText.lines()
         val b = newText.lines()
-        var head = 0
-        while (head < a.size && head < b.size && a[head] == b[head]) head++
-        var tail = 0
-        while (tail < a.size - head && tail < b.size - head && a[a.size - 1 - tail] == b[b.size - 1 - tail]) tail++
+        // the common head as a fold over the paired lines, then the common tail
+        // over the remainders (the two windows never overlap: head ≤ min size)
+        val head = a.zip(b).takeWhile { (x, y) -> x == y }.size
+        val tail = a.subList(head, a.size).asReversed()
+            .zip(b.subList(head, b.size).asReversed())
+            .takeWhile { (x, y) -> x == y }
+            .size
         return (b.size - head - tail) to (a.size - head - tail)
     }
 }

@@ -232,7 +232,8 @@ class TurnSpanTracker(
                 startedAtMs = long(frame.event, "startedAt")?.takeIf { it > 0 } ?: turn.startedAtMs,
                 forkTurn = str(frame.event, "turnId") ?: turn.forkTurn,
             )
-            while (sealed.size > SEAL_CAP) sealed.remove(sealed.keys.first())
+            // the bound as a fold: the oldest marks leave, the newest SEAL_CAP stay
+            sealed.keys.toList().dropLast(SEAL_CAP).forEach { key -> sealed.remove(key) }
             taps.on(SpanTapEvent.TurnEnd(frame.taskId, outcome, error, endAtMs))
         }
     }

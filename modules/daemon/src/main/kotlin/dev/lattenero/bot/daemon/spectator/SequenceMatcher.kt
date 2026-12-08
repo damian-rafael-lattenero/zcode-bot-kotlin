@@ -55,35 +55,42 @@ internal class SequenceMatcher(private val a: List<String>, private val b: List<
             j2len = newJ2len
         }
         // Extend the best by equal elements on each end (the junk loops never run: no junk set)
-        while (bestI > alo && bestJ > blo && a[bestI - 1] == b[bestJ - 1]) {
-            bestI--
-            bestJ--
-            bestSize++
-        }
-        while (bestI + bestSize < ahi && bestJ + bestSize < bhi && a[bestI + bestSize] == b[bestJ + bestSize]) {
-            bestSize++
-        }
+        // the counts as takeWhile folds over the bounded windows — no cursor, no vars
+        val back = (1..minOf(bestI - alo, bestJ - blo))
+            .takeWhile { k -> a[bestI - k] == b[bestJ - k] }
+            .count()
+        bestI -= back
+        bestJ -= back
+        bestSize += back
+        val forward = (0 until minOf(ahi - bestI - bestSize, bhi - bestJ - bestSize))
+            .takeWhile { k -> a[bestI + bestSize + k] == b[bestJ + bestSize + k] }
+            .count()
+        bestSize += forward
         return Match(bestI, bestJ, bestSize)
     }
 
     fun matchingBlocks(): List<Match> {
         data class Range(val alo: Int, val ahi: Int, val blo: Int, val bhi: Int)
 
-        val queue = ArrayDeque<Range>()
-        val blocks = mutableListOf<Match>()
-        queue.addLast(Range(0, a.size, 0, b.size))
-        while (queue.isNotEmpty()) {
-            val r = queue.removeLast()
-            val m = findLongestMatch(r.alo, r.ahi, r.blo, r.bhi)
-            if (m.size > 0) {
-                blocks.add(m)
-                if (r.alo < m.a && r.blo < m.b) queue.addLast(Range(r.alo, m.a, r.blo, m.b))
-                if (m.a + m.size < r.ahi && m.b + m.size < r.bhi) {
-                    queue.addLast(Range(m.a + m.size, r.ahi, m.b + m.size, r.bhi))
-                }
-            }
+        // the worklist expanded level by level: the recursion tree, walked as a
+        // fold — the sort below makes the visit ORDER irrelevant, only the set counts
+        fun children(r: Range, m: Match): List<Range> = if (m.size == 0) {
+            emptyList()
+        } else {
+            listOfNotNull(
+                Range(r.alo, m.a, r.blo, m.b).takeIf { r.alo < m.a && r.blo < m.b },
+                Range(m.a + m.size, r.ahi, m.b + m.size, r.bhi)
+                    .takeIf { m.a + m.size < r.ahi && m.b + m.size < r.bhi },
+            )
         }
-        blocks.sortWith(compareBy({ it.a }, { it.b }))
+        tailrec fun explore(frontier: List<Range>, found: List<Match>): List<Match> {
+            if (frontier.isEmpty()) return found
+            val pairs = frontier.map { r -> r to findLongestMatch(r.alo, r.ahi, r.blo, r.bhi) }
+            val hits = pairs.mapNotNull { (_, m) -> m.takeIf { it.size > 0 } }
+            return explore(pairs.flatMap { (r, m) -> children(r, m) }, found + hits)
+        }
+        val blocks = explore(listOf(Range(0, a.size, 0, b.size)), emptyList())
+            .sortedWith(compareBy({ it.a }, { it.b }))
         var i1 = 0
         var j1 = 0
         var k1 = 0

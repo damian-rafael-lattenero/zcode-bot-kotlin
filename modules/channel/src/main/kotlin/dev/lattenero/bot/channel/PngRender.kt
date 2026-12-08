@@ -224,15 +224,7 @@ object PngRender {
         if (PyText.cpLength(line) <= cols) {
             line
         } else {
-            val pieces = mutableListOf<String>()
-            var rest = line
-            while (PyText.cpLength(rest) > cols) {
-                val piece = PyText.take(rest, cols)
-                pieces += piece
-                rest = rest.substring(piece.length)
-            }
-            pieces += rest
-            pieces.joinToString("\n")
+            PyText.chunks(line, cols).joinToString("\n")
         }
     }
 

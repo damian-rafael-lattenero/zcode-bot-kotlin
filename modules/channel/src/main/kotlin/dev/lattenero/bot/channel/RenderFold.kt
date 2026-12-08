@@ -397,25 +397,30 @@ internal fun cotSealCut(pending: String): Int? {
     val totalCp = PyText.cpLength(pending)
     if (totalCp < LiveTurn.COT_BLOCK_TARGET_CP) return null
     // one pass: the LAST boundary at-or-under the target (the greedy fill)
-    // and the FIRST past it (the crossing sentence's own end)
-    var low = 0
-    var high = 0
-    var cp = 0
-    var i = 0
-    while (i < pending.length) {
-        val end = boundaryEnd(pending, i)
-        val next = if (end > i) end else i + charStep(pending, i)
-        val spanCp = codePointsIn(pending, i, next)
-        if (end > i) {
-            val at = cp + spanCp
-            if (at <= LiveTurn.COT_BLOCK_TARGET_CP) low = at else if (high == 0) high = at
+    // and the FIRST past it (the crossing sentence's own end) — the scan's
+    // cursor as a tail-recursive fold (the sealLoop precedent)
+    data class Scan(val i: Int, val cp: Int, val low: Int, val high: Int)
+    tailrec fun walk(s: Scan): Scan =
+        if (s.i >= pending.length) {
+            s
+        } else {
+            val end = boundaryEnd(pending, s.i)
+            val next = if (end > s.i) end else s.i + charStep(pending, s.i)
+            val at = s.cp + codePointsIn(pending, s.i, next)
+            val boundary = end > s.i
+            walk(
+                Scan(
+                    i = next,
+                    cp = at,
+                    low = if (boundary && at <= LiveTurn.COT_BLOCK_TARGET_CP) at else s.low,
+                    high = if (boundary && at > LiveTurn.COT_BLOCK_TARGET_CP && s.high == 0) at else s.high,
+                ),
+            )
         }
-        cp += spanCp
-        i = next
-    }
+    val scan = walk(Scan(i = 0, cp = 0, low = 0, high = 0))
     return when {
-        low >= LiveTurn.COT_SEAL_MIN_CP -> low
-        high in 1..LiveTurn.COT_VALVE_CP -> high
+        scan.low >= LiveTurn.COT_SEAL_MIN_CP -> scan.low
+        scan.high in 1..LiveTurn.COT_VALVE_CP -> scan.high
         totalCp >= LiveTurn.COT_VALVE_CP -> LiveTurn.COT_VALVE_CP
         else -> null // the sentence is still open — wait for its end
     }
@@ -427,18 +432,15 @@ private fun boundaryEnd(text: String, i: Int): Int = when {
     text[i] == '\n' -> swallowSeparators(text, i + 1)
     text[i] !in COT_TERMINATORS -> -1
     else -> {
-        var j = i + 1
-        while (j < text.length && (text[j] in COT_TERMINATORS || text[j] in COT_WRAPPERS)) j++
+        val j = (i + 1 until text.length)
+            .firstOrNull { text[it] !in COT_TERMINATORS && text[it] !in COT_WRAPPERS } ?: text.length
         if (j < text.length && isCotSeparator(text[j])) swallowSeparators(text, j + 1) else -1
     }
 }
 
 /** The separator run's end — the spaces, tabs and newlines after a unit closed. */
-private fun swallowSeparators(text: String, from: Int): Int {
-    var j = from
-    while (j < text.length && isCotSeparator(text[j])) j++
-    return j
-}
+private fun swallowSeparators(text: String, from: Int): Int =
+    (from until text.length).firstOrNull { !isCotSeparator(text[it]) } ?: text.length
 
 /** One code point's char step — a surrogate pair travels together, never split. */
 private fun charStep(text: String, i: Int): Int =
@@ -446,13 +448,8 @@ private fun charStep(text: String, i: Int): Int =
 
 /** The code points in the char range — [charStep] is the ruler. */
 private fun codePointsIn(text: String, from: Int, until: Int): Int {
-    var n = 0
-    var k = from
-    while (k < until) {
-        k += charStep(text, k)
-        n++
-    }
-    return n
+    tailrec fun walk(k: Int, n: Int): Int = if (k >= until) n else walk(k + charStep(text, k), n + 1)
+    return walk(from, 0)
 }
 
 private fun isCotSeparator(c: Char): Boolean = c == ' ' || c == '\t' || c == '\r' || c == '\n'
@@ -852,8 +849,11 @@ private fun gluedEchoUnit(delta: String): Int? =
 /** True when the copy run is followed by DIFFERENT text — a run that consumes the delta is a chant, not a seam. */
 private fun echoEndsAtBoundary(delta: String, k: Int): Boolean {
     val unit = delta.substring(0, k)
-    var at = 2 * k
-    while (at + k <= delta.length && delta.substring(at, at + k) == unit) at += k
+    // the copies after the first pair, counted by the same k-step the cursor took
+    val copies = (1..(delta.length - 2 * k) / k)
+        .takeWhile { n -> delta.substring(2 * k + (n - 1) * k, 2 * k + n * k) == unit }
+        .count()
+    val at = 2 * k + copies * k
     return at < delta.length && !delta[at].isLetterOrDigit()
 }
 

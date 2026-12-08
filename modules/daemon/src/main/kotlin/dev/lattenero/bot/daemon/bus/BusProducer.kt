@@ -120,7 +120,8 @@ class BusProducer(
                 val now = clockMs()
                 val token = ++nextToken
                 pending.addLast(PendingPrompt(token, mintTurnId(now), text, now, sidHint, ws))
-                while (pending.size > PENDING_CAP) pending.removeFirst()
+                // the bound as a counted fold: the overflow leaves from the front, oldest first
+                repeat((pending.size - PENDING_CAP).coerceAtLeast(0)) { pending.removeFirst() }
                 token
             }
         }
@@ -388,7 +389,8 @@ class BusProducer(
         if (live == null && lastSeal.containsKey(frame.taskId)) return@withLock null
         val state = live ?: lazyTurnNoLock(frame)
         lastSeal[frame.taskId] = SealMark(state.startedAtMs, state.forkTurn, state.turnId)
-        while (lastSeal.size > SEAL_CAP) lastSeal.remove(lastSeal.keys.first())
+        // the bound as a fold: the oldest marks leave, the newest SEAL_CAP stay
+        lastSeal.keys.toList().dropLast(SEAL_CAP).forEach { key -> lastSeal.remove(key) }
         state
     }
 

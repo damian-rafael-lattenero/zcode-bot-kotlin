@@ -194,13 +194,7 @@ object TranscriptFeed {
      * whole, byte for byte. Never elided mid-command.
      */
     private fun fullCommandMessages(cmd: String): List<FeedMessage> {
-        val chunks = mutableListOf<String>()
-        var rest = cmd
-        while (rest.isNotEmpty()) {
-            val piece = PyText.take(rest, COMMAND_CHUNK_CP)
-            chunks += piece
-            rest = rest.substring(piece.length)
-        }
+        val chunks = PyText.chunks(cmd, COMMAND_CHUNK_CP)
         return chunks.mapIndexed { i, chunk ->
             val part = if (chunks.size == 1) "" else " (${i + 1}/${chunks.size})"
             FeedMessage.of(

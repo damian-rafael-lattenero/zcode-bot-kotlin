@@ -64,29 +64,15 @@ object NuTable {
     internal fun parse(out: String): List<Segment>? {
         val lines = out.lines()
         if (lines.none { isRow(it) }) return null
-        val segments = ArrayList<Segment>()
-        val prose = ArrayList<String>()
-        var i = 0
-        while (i < lines.size) {
-            if (!isRow(lines[i]) && !isBorder(lines[i])) {
-                prose.add(lines[i])
-                i++
-                continue
-            }
-            if (prose.isNotEmpty()) {
-                segments.add(Segment.Prose(prose.toList()))
-                prose.clear()
-            }
-            val block = ArrayList<String>()
-            while (i < lines.size && (isRow(lines[i]) || isBorder(lines[i]))) {
-                block.add(lines[i])
-                i++
-            }
-            segments.add(renderTable(block) ?: return null)
+        // the cursor walked as a fold: maximal runs of one KIND (prose vs table block)
+        val parts = lines.consecutiveRuns { a, b -> isTableish(a) == isTableish(b) }.map { run ->
+            if (isTableish(run.first())) renderTable(run)?.let { listOf(it) } else listOf(Segment.Prose(run))
         }
-        if (prose.isNotEmpty()) segments.add(Segment.Prose(prose.toList()))
-        return segments
+        if (parts.any { it == null }) return null
+        return parts.filterNotNull().flatten()
     }
+
+    private fun isTableish(line: String): Boolean = isRow(line) || isBorder(line)
 
     private fun render(segment: Segment): String = when (segment) {
         is Segment.Prose -> segment.lines.joinToString("\n")
@@ -149,3 +135,15 @@ object NuTable {
 
     private val SPACES = Regex("\\s+")
 }
+
+/**
+ * Maximal runs of one KIND — the functional form of a cursor walk: a run
+ * continues while [sameRun] holds between the run's last line and the next.
+ * Empty input answers no runs.
+ */
+internal inline fun <T> List<T>.consecutiveRuns(sameRun: (T, T) -> Boolean): List<List<T>> =
+    fold(mutableListOf<MutableList<T>>()) { runs, item ->
+        val tail = runs.lastOrNull()
+        if (tail != null && sameRun(tail.last(), item)) tail.add(item) else runs.add(mutableListOf(item))
+        runs
+    }.map { it.toList() }

@@ -296,9 +296,8 @@ private class Receipts {
 
     fun record(seq: Long, after: TurnLive?) {
         bySeq[seq] = after
-        while (bySeq.size > SHADOW_PAIR_CAP) {
-            bySeq.remove(bySeq.entries.first().key)
-        }
+        // the bound as a fold: the oldest receipts leave, the newest SHADOW_PAIR_CAP stay
+        bySeq.keys.toList().dropLast(SHADOW_PAIR_CAP).forEach { key -> bySeq.remove(key) }
     }
 
     fun take(seq: Long): TurnLive? = bySeq.remove(seq)

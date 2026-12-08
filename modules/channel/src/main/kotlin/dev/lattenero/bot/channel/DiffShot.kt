@@ -68,23 +68,15 @@ object DiffShot {
      */
     fun rows(diff: String, maxRows: Int = MAX_ROWS): Plan {
         val parsed = diff.split('\n').mapNotNull(::parseLine)
-        val out = mutableListOf<Row>()
-        var i = 0
-        while (i < parsed.size) {
-            val piece = parsed[i]
-            if (piece.sign == " ") {
-                out += Row(piece.no, piece.text, piece.no, piece.text)
-                i++
+        // the cursor walked as a fold: context runs and change runs, never mixed
+        val out = parsed.consecutiveRuns { a, b -> (a.sign == " ") == (b.sign == " ") }.flatMap { run ->
+            if (run.first().sign == " ") {
+                run.map { Row(it.no, it.text, it.no, it.text) }
             } else {
-                val dels = mutableListOf<Pair<Int?, String>>()
-                val adds = mutableListOf<Pair<Int?, String>>()
-                while (i < parsed.size && parsed[i].sign != " ") {
-                    if (parsed[i].sign == "-") dels += parsed[i].no to parsed[i].text
-                    else adds += parsed[i].no to parsed[i].text
-                    i++
-                }
-                for (k in 0 until maxOf(dels.size, adds.size)) {
-                    out += Row(
+                val dels = run.filter { it.sign == "-" }.map { it.no to it.text }
+                val adds = run.filter { it.sign == "+" }.map { it.no to it.text }
+                (0 until maxOf(dels.size, adds.size)).map { k ->
+                    Row(
                         oldNo = dels.getOrNull(k)?.first,
                         old = dels.getOrNull(k)?.second,
                         newNo = adds.getOrNull(k)?.first,
