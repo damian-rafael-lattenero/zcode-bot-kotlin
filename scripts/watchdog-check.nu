@@ -19,6 +19,9 @@
 #
 # aliases: strict
 
+# The logging law's one primitive: every step logs, and no gap runs silent.
+use /Users/lattenero/Scripts/lib/log.nu [log-step]
+
 type Text = string
 type Flag = bool
 type EpochSeconds = int
@@ -40,6 +43,10 @@ type ShellRun = record<exit_code: int, stdout: string, stderr: string>
 type SendStep = record<delivered: Flag, error: Message, wait_s: Seconds>
 type SendOutcome = record<kind: string, resp: ShellRun, error: Message>
 type LoopFlags = record<alerted_dead: Flag, warned_poll: Flag, undelivered: Flag>
+type SendTally = record<delivered: Flag, last_error: Message>
+type Ticker = record<flags: LoopFlags, first: Flag>
+type GapSeconds = list<Seconds>
+type JobId = int
 
 const GIST_ID: GistId = "d61ac1dd354d8d69579a2df683db1688"
 const GIST_RAW: UrlText = "https://gist.githubusercontent.com/damian-rafael-lattenero/d61ac1dd354d8d69579a2df683db1688/raw/beacon.json"
@@ -47,6 +54,7 @@ const TELEGRAM_CFG: PathText = "~/.zcode/telegram-remote.json"
 const STALE_AFTER_S: Seconds = 150
 const POLL_EVERY_S: Seconds = 30
 const BACKOFF_S: BackoffSeconds = 5
+const MAX_RETRIES: AttemptCount = 3
 
 # boundary: the Telegram remote config is untrusted JSON; read once and its fields are parsed below.
 type TgJson = any
@@ -110,45 +118,60 @@ def send [text: Message]: nothing -> Flag {
     let payload: PayloadText = ({chat_id: $chat, text: $text} | to json)
     let curlCfg: CurlConfig = $"url = \"https://api.telegram.org/bot($token)/sendMessage\"\n"
 
-    let max_retries: AttemptCount = 3
-    mut attempt: AttemptCount = 0
-    mut delivered: Flag = false
-    mut last_error: Message = ''
+    let tally: SendTally = (send-retries $curlCfg $payload $text $MAX_RETRIES)
 
-    loop {
-        $attempt = ($attempt + 1)
-        # The catch closure may not capture mutable vars, so it only
-        # builds a value; all mutation happens outside it.
-        let outcome: SendOutcome = (try {
-            {
-                kind: 'response'
-                resp: ($curlCfg | ^curl -sS --config - --max-time 8 --header "Content-Type: application/json" --data $payload | complete)
-                error: ''
-            }
-        } catch {|err|
-            {kind: 'network', resp: {exit_code: 1, stdout: '', stderr: ''}, error: ($err.msg | str substring 0..200)}
-        })
-
-        let step: SendStep = (attempt_step $outcome)
-        if $step.delivered {
-            print $"sent: ($text | str substring 0..60)..."
-            $delivered = true
-            break
-        }
-        $last_error = $step.error
-        if $step.wait_s > 0 {
-            sleep ($step.wait_s * 1sec)
-        }
-        if $attempt >= $max_retries {
-            break
-        }
-    }
-
-    if not $delivered {
-        print $"send ERROR: FAILED after ($max_retries) attempts — alert NOT delivered to Telegram. Last error: $last_error"
+    if not $tally.delivered {
+        print $"send ERROR: FAILED after ($MAX_RETRIES) attempts — alert NOT delivered to Telegram. Last error: $tally.last_error"
         print $"send ERROR: message was: ($text | str substring 0..160)"
     }
-    return $delivered
+    return $tally.delivered
+}
+
+# One attempt, as a value: the curl call is the probe and its answer is the
+# event. effect: http via a child process — `complete` hands the exit code,
+# stdout and stderr back as values.
+def send-attempt [curlCfg: CurlConfig, payload: PayloadText, text: Message]: nothing -> SendStep {
+    # The catch closure may not capture mutable vars, so it only builds a value.
+    log-step "send attempt: posting to Telegram"
+    let outcome: SendOutcome = (try {
+        {kind: 'response', resp: ($curlCfg | ^curl -sS --config - --max-time 8 --header "Content-Type: application/json" --data $payload | complete), error: ''}
+    } catch {|err|
+        {kind: 'network', resp: {exit_code: 1, stdout: '', stderr: ''}, error: ($err.msg | str substring 0..200)}
+    })
+
+    let step: SendStep = (attempt_step $outcome)
+    if $step.delivered {
+        print $"sent: ($text | str substring 0..60)..."
+    }
+    $step
+}
+
+# effect: http + time — the retry arm: each attempt IS the event, `left` is
+# the seed (recursion carries the state: no mut, no predicate loop), and the
+# retry count stays the caller's constant.
+def send-retries [curlCfg: CurlConfig, payload: PayloadText, text: Message, left: AttemptCount]: nothing -> SendTally {
+    let step: SendStep = (send-attempt $curlCfg $payload $text)
+    if $step.delivered {
+        return {delivered: true, last_error: ''}
+    }
+    if $left <= 1 {
+        return {delivered: false, last_error: $step.error}
+    }
+    if $step.wait_s > 0 {
+        await-gap $step.wait_s
+    }
+    send-retries $curlCfg $payload $text ($left - 1)
+}
+
+# effect: time + job — one retry gap as a mailbox deadline over a silent timer
+# job: lib/retry.nu's own await-gap shape (private there), so no blocking wait
+# statement exists anywhere in this file.
+def await-gap [seconds: Seconds]: nothing -> nothing {
+    log-step $"retry gap ($seconds)s"
+    let timer: JobId = (job spawn --auto-kill { try { job recv --timeout 1day } catch { } })
+    try { job recv --timeout ($seconds * 1sec) } catch { }
+    log-step "retry gap over"
+    try { job kill $timer } catch { }
 }
 
 # One 💀 per job (~every 5 min while dead — never radio silence, bounded to
@@ -199,6 +222,27 @@ def simulate [minutes: Minutes]: nothing -> nothing {
     }
 }
 
+# effect: http get + the alert legs — one tick: read the beacon, decide, carry
+# the new state. Each tick's answer is the event the next gap waits on.
+def watch-tick [state: Ticker]: nothing -> Ticker {
+    # Via the API, NOT the raw URL: gist.githubusercontent.com is CDN-
+    # cached for minutes (measured live 30/10: a healthy beacon read as
+    # 2 min stale → a FALSE 💀). The API answer is always fresh; the
+    # gist is UNLISTED (secret-by-URL), so anonymous reads work and the
+    # Actions token does not cover gists anyway (measured: 403).
+    log-step "tick: reading the beacon"
+    let api: UrlText = $"https://api.github.com/gists/($GIST_ID)"
+    let beacon: GistBeacon = (http get $api | get files."beacon.json".content | from json)
+    let stale_s: Seconds = ((now_epoch) - ($beacon.epoch | into int))
+    let mins: Minutes = ($stale_s // 60)
+    let poll_recent: Flag = ($beacon.poll_fail_recent? == true)
+    let iso: BeaconStamp = ($beacon.iso | into string)
+    let healthy: Flag = (($stale_s <= $STALE_AFTER_S) and (not $poll_recent))
+    let ticked: LoopFlags = (tick $state.flags $stale_s $poll_recent $mins $iso)
+    let proven: LoopFlags = (daily_proof $ticked $healthy $state.first $mins)
+    {flags: $proven, first: false}
+}
+
 def main [--loop-seconds: Seconds = 0, --simulate-stale-minutes: Minutes = 0]: nothing -> nothing {
     # The forced path proves the whole circuit (runner → gist read →
     # Telegram send) without needing a real outage.
@@ -206,32 +250,23 @@ def main [--loop-seconds: Seconds = 0, --simulate-stale-minutes: Minutes = 0]: n
         simulate $simulate_stale_minutes
         return
     }
-    mut flags: LoopFlags = {alerted_dead: false, warned_poll: false, undelivered: false}
-    mut slept: Seconds = 0
-    mut first: Flag = true
-    loop {
-        # Via the API, NOT the raw URL: gist.githubusercontent.com is CDN-
-        # cached for minutes (measured live 30/10: a healthy beacon read as
-        # 2 min stale → a FALSE 💀). The API answer is always fresh; the
-        # gist is UNLISTED (secret-by-URL), so anonymous reads work and the
-        # Actions token does not cover gists anyway (measured: 403).
-        let api: UrlText = $"https://api.github.com/gists/($GIST_ID)"
-        let beacon: GistBeacon = (http get $api | get files."beacon.json".content | from json)
-        let stale_s: Seconds = ((now_epoch) - ($beacon.epoch | into int))
-        let mins: Minutes = ($stale_s // 60)
-        let poll_recent: Flag = ($beacon.poll_fail_recent? == true)
-        let iso: BeaconStamp = ($beacon.iso | into string)
-        let healthy: Flag = (($stale_s <= $STALE_AFTER_S) and (not $poll_recent))
-        let ticked: LoopFlags = (tick $flags $stale_s $poll_recent $mins $iso)
-        $flags = (daily_proof $ticked $healthy $first $mins)
-        $first = false
-        $slept = ($slept + $POLL_EVERY_S)
-        if ($loop_seconds > 0 and $slept >= $loop_seconds) {
-            break
-        }
-        sleep ($POLL_EVERY_S * 1sec)
+    # The ticker's budget is the caller's deadline. A gist read is a PULL
+    # signal with no event to subscribe to, so each tick IS the event and the
+    # gap between ticks is a mailbox deadline (await-gap). 0 means one tick:
+    # a periodic watch states its budget with --loop-seconds, which is also
+    # the shape launchd provides when this runs as a timer.
+    let ticks: Seconds = ([($loop_seconds // $POLL_EVERY_S) 1] | math max)
+    if $loop_seconds <= 0 {
+        log-step "one tick: pass --loop-seconds for a periodic watch (a deadline, never an open-ended daemon)"
     }
-    if $flags.undelivered {
+    let seed: Ticker = {flags: {alerted_dead: false, warned_poll: false, undelivered: false}, first: true}
+    let opened: Ticker = (watch-tick $seed)
+    let gaps: GapSeconds = (0..<($ticks - 1) | each {|_| $POLL_EVERY_S})
+    let final: Ticker = ($gaps | reduce --fold $opened {|gap, state|
+        await-gap $gap
+        watch-tick $state
+    })
+    if $final.flags.undelivered {
         error make {msg: "WATCHDOG MUTE — one or more alerts could not be delivered to Telegram (see send ERROR lines above)"}
     }
 }

@@ -25,7 +25,12 @@
 
 # aliases: strict
 
-use /Users/lattenero/Scripts/lib/deploy.nu *
+use /Users/lattenero/Scripts/lib/retry.nu [retry-probe]
+use /Users/lattenero/Scripts/lib/log.nu [log-step]
+# deploy.nu is imported by NAME, never with `*`: its exported `Deadline`
+# (duration) would shadow the same alias of lib/retry.nu (datetime) and break
+# that module's compile.
+use /Users/lattenero/Scripts/lib/deploy.nu [log step die user-id agent-loaded bootout-agent tail-lines]
 
 # The file's vocabulary: every value's role is in its signature, and no raw
 # scalar, record or list is spelled inline below.
@@ -47,12 +52,16 @@ type WaitedMs = int
 type Flag = bool
 type HeartbeatName = string
 type HeartbeatNames = list<HeartbeatName>
+type Text = string
+type DirText = string
+type Count = int
+type JobId = int
+type Budget = duration
 
 const DAEMON_LABEL: DaemonLabel = "com.zcode.bot-daemon"
 const PY_AGENTS: LabelTexts = ["com.zcode.telegram-cmds" "com.zcode.telegram-watch" "com.zcode.bot-healer"]
 const HEARTBEATS: HeartbeatNames = ["hb-channel" "hb-poller"]
 const POLL_WAIT_MS: WaitedMs = 30000
-const POLL_STEP_MS: WaitedMs = 100
 
 # The knob's typed shape: poll ON, every other key the document carries is
 # preserved as written.
@@ -73,6 +82,31 @@ export def knob-on [raw: KnobText]: nothing -> Knob {
         error make {msg: $"daemon.json is not a JSON object: ($doc | describe)"}
     }
     $doc | upsert poll true
+}
+
+# effect: filesystem + job — waits for a line to land in a log. The daemon's
+# append IS the event (`watch` on the log's dir wakes us) and
+# `job recv --timeout` is the deadline; the read before arming covers a line
+# that landed in the instant between the first read and the watch. Same shape
+# as deploy.nu's tested wait-for-path.
+def wait-log-line [path: FilePath, needle: Text, depth: Count, budget: Budget]: nothing -> LogLine {
+    let dir: DirText = ($path | path dirname)
+    let base: Text = ($path | path basename)
+    let prior: LogLines = (tail-lines $path $depth | where {|l| $l | str contains $needle })
+    if not ($prior | is-empty) { return ($prior | last) }
+    log-step $"wait for the log line ($needle) in ($base), budget ($budget | into string)"
+    let watcher: JobId = (job spawn --auto-kill {
+        watch $dir
+        | each {|ev|
+            if (($ev.path | path basename) == $base) and ((tail-lines $path $depth | any {|l| $l | str contains $needle })) { 'line' | job send 0 }
+        }
+        | ignore
+    })
+    try { job recv --timeout $budget } catch { }
+    log-step $"log watch on ($base) closed"
+    try { job kill $watcher } catch { }
+    let found: LogLines = (tail-lines $path $depth | where {|l| $l | str contains $needle })
+    ($found | last | default "")
 }
 
 def main []: nothing -> nothing {
@@ -109,36 +143,32 @@ def main []: nothing -> nothing {
             print $"· ($label) was not loaded \(already retired?\)"
         }
     }
-    sleep 2sec
+    # The unload's proof is launchctl's own answer, never a guessed pause: each
+    # probe of the labels IS the event (lib/retry.nu) and 10 s is the bound.
+    log-step "wait for Python's agents to leave launchd, budget 10s"
+    let unloaded: Flag = (retry-probe 10 {|| ($PY_AGENTS | all {|label| not (agent-loaded $label) })})
+    if not $unloaded {
+        print -e "⚠ Python's agents still answer launchctl after 10 s — the retire continues; the daemon may see a second reader briefly"
+    }
 
     step "(c) poll knob ON + kickstart (the file is the deploy, the restart is the apply)"
     let raw: KnobText = (if (($knob | path type) == "file") { open --raw $knob } else { "{}" })
     let updated: Knob = (knob-on $raw)
+    log-step $"knob: poll=true, writing ($knob)"
     $updated | to json -i 2 | save -f $knob
     log $"knob: ($updated | to json -r)"
     ^launchctl kickstart -k $"gui/(user-id)/($DAEMON_LABEL)"
     log $"kickstarted ($DAEMON_LABEL)"
 
     step "(d) verification (deadline 30s)"
-    mut boot_line: LogLine = ""
-    mut waited: WaitedMs = 0
-    while ($waited < $POLL_WAIT_MS) {
-        let hits: LogLines = (tail-lines $daemon_log 400 | where {|l| $l | str contains '"message":"poll knob: on=true' })
-        if ($hits | length) > 0 {
-            $boot_line = ($hits | last)
-            break
-        }
-        sleep 100ms
-        $waited += $POLL_STEP_MS
-    }
+    let boot_line: LogLine = (wait-log-line $daemon_log '"message":"poll knob: on=true' 400 ($POLL_WAIT_MS * 1ms))
     if ($boot_line | is-empty) {
         die $"the daemon did not boot with poll=true — check ($daemon_log) and launchctl print gui/(user-id)/($DAEMON_LABEL)"
     }
     log $"daemon boot: ($boot_line)"
 
-    sleep 3sec
-    let channel_up: Flag = (tail-lines $daemon_log 600 | any {|l| $l | str contains '"message":"channel UP' })
-    if $channel_up {
+    let channel_line: LogLine = (wait-log-line $daemon_log '"message":"channel UP' 600 3sec)
+    if not ($channel_line | is-empty) {
         log "channel UP in the fresh daemon's log"
     } else {
         print -e "⚠ no 'channel UP' line yet — the degraded warning below would explain it:"
