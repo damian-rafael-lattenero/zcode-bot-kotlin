@@ -213,8 +213,8 @@ internal object MiniDiff {
         // the backtrack as a tail-recursive walk: one op per step, the tails closed last
         tailrec fun walk(i: Int, j: Int) {
             when {
-                i == n -> (j until m).forEach { k -> out.add(Op.Add(b[k])) }
-                j == m -> (i until n).forEach { k -> out.add(Op.Del(a[k])) }
+                i == n -> for (k in j until m) out.add(Op.Add(b[k]))
+                j == m -> for (k in i until n) out.add(Op.Del(a[k]))
                 a[i] == b[j] -> {
                     out.add(Op.Same(a[i]))
                     walk(i + 1, j + 1)
