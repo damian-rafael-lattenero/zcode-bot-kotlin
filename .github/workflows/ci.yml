@@ -9,6 +9,9 @@ jobs:
   build:
     name: Tests + detekt (Corretto 25)
     runs-on: ubuntu-latest
+    env:
+      # GitHub has no ~/.m2: pin the published kap release (local dev uses 5.10.0).
+      ORG_GRADLE_PROJECT_kapVersion: "5.8.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

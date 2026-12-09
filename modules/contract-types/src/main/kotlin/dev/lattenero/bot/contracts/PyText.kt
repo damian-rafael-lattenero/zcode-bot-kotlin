@@ -70,8 +70,8 @@ object PyText {
 
     /** re.sub(r"\s+", " ", s) with Python's \s semantics (the full unicode set). */
     private val PY_WS_RUN = Regex(
-        "[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000" +
-            "\\u0085\\x1c-\\x1f]+",
+        """[\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000""" +
+            """\u0085\x1c-\x1f]+""",
     )
 
     fun preview(s: String, limit: Int): String {

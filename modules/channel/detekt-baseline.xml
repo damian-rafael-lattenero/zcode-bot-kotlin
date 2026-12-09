@@ -1,0 +1,25 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>StringShouldBeRawString:BotCommands.kt:BotCommands$"callback \"$data\" -&gt; \"${Keyboards.callbackText(data)}\""</ID>
+    <ID>StringShouldBeRawString:BotCommands.kt:BotCommands$"☢️ &lt;b&gt;Nuclear&lt;/b&gt; — emergency:\n" + "⏹️ stops ALL runs\n" + "💀 kills every zcode CLI on the Mac\n" + "🔄 restarts the app AND the bot, connects de cero\n\n" + "Confirm?"</ID>
+    <ID>StringShouldBeRawString:BotCommands.kt:BotCommands.Companion$"📖 &lt;b&gt;The ${MENU.size}&lt;/b&gt; (the owner's MVP — the rest is hot-fix territory)\n\n" + Tables.html( header = listOf("Command", "What it does"), rows = MENU.map { (cmd, desc) -&gt; listOf("/$cmd", desc) }, ) + "\n\n" + HELP_FOOTER</ID>
+    <ID>StringShouldBeRawString:CarbonHtml.kt:CarbonHtml$"&lt;div class=\"code\"&gt;&lt;div class=\"code-head\"&gt;&lt;span&gt;"</ID>
+    <ID>StringShouldBeRawString:CarbonHtml.kt:CarbonHtml$"&lt;div class=\"step$extra\"&gt;&lt;span class=\"dot\"&gt;&lt;/span&gt;" + PyText.esc(block.text) + "&lt;/div&gt;"</ID>
+    <ID>StringShouldBeRawString:CarbonHtml.kt:CarbonHtml$"&lt;pre class=\"carbon-src\" data-lang=\""</ID>
+    <ID>StringShouldBeRawString:CarbonHtml.kt:CarbonHtml$"\\*\\*([^*\\n]+)\\*\\*|`([^`\\n]+)`|\\[([^]]+)]\\(([^)]+)\\)"</ID>
+    <ID>StringShouldBeRawString:CarbonHtml.kt:CarbonHtml$"^\\d+[.)]\\s+\\S.*$"</ID>
+    <ID>StringShouldBeRawString:CarbonPages.kt:CarbonPages$"\\n\\s*\\n"</ID>
+    <ID>StringShouldBeRawString:CarbonText.kt:CarbonText$"$head\n${"─".repeat(ruleFor(head))}\n\n$body"</ID>
+    <ID>StringShouldBeRawString:CarbonText.kt:CarbonText$"(?is)&lt;(pre|table)\\b[^&gt;]*&gt;(.*?)&lt;/\\1\\s*&gt;"</ID>
+    <ID>StringShouldBeRawString:CarbonText.kt:CarbonText$"(?is)&lt;code\\b[^&gt;]*class\\s*=\\s*[\"']?language-([\\w+#-]+)[\"']?[^&gt;]*&gt;(.*?)&lt;/code\\s*&gt;"</ID>
+    <ID>StringShouldBeRawString:CarbonText.kt:CarbonText$"\\*\\*([^*\\n]+)\\*\\*"</ID>
+    <ID>StringShouldBeRawString:CarbonText.kt:CarbonText$"\\[([^]]+)]\\(([^)]+)\\)"</ID>
+    <ID>StringShouldBeRawString:ModeMenu.kt:ModeMenu$"🎯 «${PyText.esc(title)}»\n🎛 Mode: &lt;b&gt;${PyText.esc(label)}&lt;/b&gt; (default)\n" + "The first turn of a new chat runs the app's default; " + "Full access lands from the next one.\nTap to change (applies to the next turn):"</ID>
+    <ID>StringShouldBeRawString:RichVoice.kt:RichVoice$"\\n\\s*\\n"</ID>
+    <ID>StringShouldBeRawString:RichVoice.kt:RichVoice$"`([^`\\n]+)`|\\*\\*([^*\\n]+)\\*\\*"</ID>
+    <ID>StringShouldBeRawString:ToolOutputPages.kt:ToolOutputPages$"&lt;pre&gt;&lt;code class=\"language-$language\"&gt;" + PyText.esc(PyText.take(shown, COMMAND_CLOSE_CP)) + "&lt;/code&gt;&lt;/pre&gt;\n✂️ … the full command goes in the feed"</ID>
+    <ID>StringShouldBeRawString:TranscriptFeed.kt:TranscriptFeed$"^\\s*(\\d{1,6})[│|]?\\s+(.*)$"</ID>
+  </CurrentIssues>
+</SmellBaseline>

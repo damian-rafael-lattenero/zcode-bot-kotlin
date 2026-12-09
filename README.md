@@ -48,10 +48,9 @@ as shared clocks (the 429 cooldown's expiry epoch is a mtime).
 ## Build and deploy
 
 ```bash
-# The Mac's ~/.gradle/gradle.properties pins the Gradle daemon JVM to 25
-# (kap's compile toolchain) — and detekt 1.23 cannot run on a daemon >= 24.
-# The command-line override beats gradle.properties; CI runs plain (Corretto 21).
-./gradlew -Dorg.gradle.java.home="$(/usr/libexec/java_home -v 21)" test detekt
+# Daemon AND toolchain are Corretto 25 (jvmToolchain(25); CI runs Corretto 25).
+# detekt 2.0 runs its workers on any JDK >= 17.
+./gradlew test detekt
 scripts/deploy-recorder.nu       # B0: ~/.zcode/bot-recorder + LaunchAgent
 scripts/deploy-daemon.nu         # the daemon: ~/.zcode/bot-daemon + LaunchAgent (zconn/spectator + B3b channel/live view; poller on since the retirement)
 ```

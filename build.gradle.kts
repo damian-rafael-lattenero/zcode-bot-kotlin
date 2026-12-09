@@ -9,6 +9,24 @@ plugins {
 group = "dev.lattenero"
 version = "0.1.0"
 
+// ── kap version per environment ────────────────────────────────────────────
+// Local dev resolves the unpublished 5.10.0 from mavenLocal; GitHub CI has no
+// local repo, so the workflow sets ORG_GRADLE_PROJECT_kapVersion=5.8.0 (the
+// Central release). kap-detekt-rules keeps its own pinned version.
+val kapVersion = providers.gradleProperty("kapVersion").orElse("5.10.0")
+subprojects {
+    configurations.configureEach {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "io.github.damian-rafael-lattenero" &&
+                requested.name.startsWith("kap-") &&
+                requested.name != "kap-detekt-rules"
+            ) {
+                useVersion(kapVersion.get())
+            }
+        }
+    }
+}
+
 subprojects {
     group = rootProject.group
     version = rootProject.version
@@ -19,6 +37,9 @@ subprojects {
         // modules answer 200 on repo1) — the temporary mavenLocal fallback
         // from the dogfooding days is retired with it.
         mavenCentral()
+        // Local dev loop while kap 5.10.0 waits for Central's namespace quota:
+        // the unpublished build resolves from ~/.m2 (CI has no local repo).
+        mavenLocal()
     }
 
     // detekt 2.0 runs its analysis in isolated workers on any JDK >= 17 —
