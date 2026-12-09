@@ -38,6 +38,7 @@ import dev.lattenero.bot.channel.PlanQuota
 import dev.lattenero.bot.channel.PngRender
 import dev.lattenero.bot.channel.PngShots
 import dev.lattenero.bot.channel.Poller
+import dev.lattenero.bot.channel.KimiQuota
 import dev.lattenero.bot.channel.OpencodeQuota
 import dev.lattenero.bot.channel.QuotaDirect
 import dev.lattenero.bot.channel.QueryAnswer
@@ -258,9 +259,10 @@ internal suspend fun feedAndResync(hub: LiveHub, floor: ConnSeqFloor, frame: Ser
 /**
  * /quota's DIRECT rung, wired — PROVIDER-AWARE (owner's 3/11: «I am
  * using the open code api… I would like it to show me the available
- * limits of opencode go» [translated]). The active conversation's providerId
- * decides the meter: an OpenCode provider gets its OWN `/usage` windows
- * ([OpencodeQuota] — the app's provider_config.json carries the key),
+ * limits of opencode go» [translated]; Kimi joined on 9/12). The active
+ * conversation's providerId decides the meter: an OpenCode provider gets
+ * its OWN `/usage` windows ([OpencodeQuota]), a Kimi one its `/usages`
+ * pools ([KimiQuota]) — both keys ride the app's provider_config.json —
  * anything else keeps the z.ai monitor endpoint (Python's _quota_api_key
  * path: config.providerConfigRules.providerRules[] → config.access, type
  * zhipu-coding-plan-api-key). Both files share the rules' shape, so the
@@ -270,20 +272,26 @@ internal suspend fun feedAndResync(hub: LiveHub, floor: ConnSeqFloor, frame: Ser
  * The keys never log: they ride the fetch's header only.
  */
 private fun quotaDirectRung(cfg: DaemonConfig): suspend (String?) -> String? = { providerId ->
-    val opencodeJson = providerConfigText(cfg, OPENCODE_CONFIG_FILES)
-    val opencode = providerId != null &&
-        opencodeJson()?.let { OpencodeQuota.isOpenCodeProvider(it, providerId) } == true
-    if (opencode) {
-        OpencodeQuota.report(
-            providerJson = opencodeJson,
-            providerId = providerId,
-            fetch = { url, token -> quotaBearerGet(url, token, headers = OPENCODE_HEADERS, service = "opencode") },
-        )
-    } else {
-        QuotaDirect.report(
-            providerJson = providerConfigText(cfg, ZAI_CONFIG_FILES),
-            fetch = { url, token -> zaiQuotaGet(url, token) },
-        )
+    val providerJson = providerConfigText(cfg, PROVIDER_CONFIG_FILES)
+    val json = providerJson()
+    when {
+        providerId != null && json != null && KimiQuota.isKimiProvider(json, providerId) ->
+            KimiQuota.report(
+                providerJson = providerJson,
+                providerId = providerId,
+                fetch = { url, token -> quotaBearerGet(url, token, service = "kimi") },
+            )
+        providerId != null && json != null && OpencodeQuota.isOpenCodeProvider(json, providerId) ->
+            OpencodeQuota.report(
+                providerJson = providerJson,
+                providerId = providerId,
+                fetch = { url, token -> quotaBearerGet(url, token, headers = OPENCODE_HEADERS, service = "opencode") },
+            )
+        else ->
+            QuotaDirect.report(
+                providerJson = providerConfigText(cfg, ZAI_CONFIG_FILES),
+                fetch = { url, token -> zaiQuotaGet(url, token) },
+            )
     }
 }
 
@@ -299,7 +307,7 @@ private fun quotaDirectRung(cfg: DaemonConfig): suspend (String?) -> String? = {
 @Suppress("TooGenericExceptionCaught", "SwallowedException")
 private fun directQuotaMarkRung(cfg: DaemonConfig): suspend (String?) -> PlanQuota.Mark? = { providerId ->
     val pid = providerId?.takeIf { it.isNotEmpty() }
-    val json = pid?.let { providerConfigText(cfg, OPENCODE_CONFIG_FILES)() }
+    val json = pid?.let { providerConfigText(cfg, PROVIDER_CONFIG_FILES)() }
     val target = if (json != null) OpencodeQuota.resolve(json, pid) else null
     when {
         target == null -> null
@@ -322,8 +330,8 @@ private fun providerConfigText(cfg: DaemonConfig, names: List<String>): () -> St
         .firstOrNull()
 }
 
-/** OpenCode's live config first (3/11), the hook's legacy snapshot after. */
-private val OPENCODE_CONFIG_FILES = listOf("v2/provider_config.json", "hooks/bot-provider.json")
+/** The app's live provider config first (3/11), the hook's legacy snapshot after. */
+private val PROVIDER_CONFIG_FILES = listOf("v2/provider_config.json", "hooks/bot-provider.json")
 
 /** z.ai's coding-plan key lives in the hook's snapshot; the live config is the fallback. */
 private val ZAI_CONFIG_FILES = listOf("hooks/bot-provider.json", "v2/provider_config.json")

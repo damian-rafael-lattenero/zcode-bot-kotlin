@@ -3210,6 +3210,7 @@ class BotCommands(
             usable -> channel
             direct != null -> direct
             providerId != null && providerId.contains("opencode", ignoreCase = true) -> QUOTA_OPENCODE_UNREADABLE
+            providerId != null && providerId.contains("kimi", ignoreCase = true) -> QUOTA_KIMI_UNREADABLE
             else -> channel
         }
         // THE RICH BODY: the same grid as a native table (24/11) — only from
@@ -4421,6 +4422,14 @@ class BotCommands(
          */
         internal const val QUOTA_OPENCODE_UNREADABLE =
             "📊 <b>OpenCode</b>: could not read the usage — check the provider key or the network, and retry."
+
+        /**
+         * A Kimi provider whose own meter could not be read (9/12): same
+         * honest suspect line as the OpenCode rung — the provider key or
+         * the network, never the fork's misleading not_configured.
+         */
+        internal const val QUOTA_KIMI_UNREADABLE =
+            "📊 <b>Kimi Code</b>: could not read the usage — check the provider key or the network, and retry."
 
         /** A zero TOTAL is a fresh conversation's truth — no tokens spent yet. */
         internal const val USAGE_EMPTY =
