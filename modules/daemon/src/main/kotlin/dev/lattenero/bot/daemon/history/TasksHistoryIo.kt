@@ -9,6 +9,11 @@ import dev.lattenero.bot.daemon.db.typed
 import dev.lattenero.bot.daemon.sq.IndexRows
 import dev.lattenero.bot.daemon.sq.SubagentsTodayAll
 import dev.lattenero.bot.daemon.sq.SubagentsTodayOfParent
+import kap.Kap
+import kap.blocking
+import kap.evalGraph
+import kap.settled
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -72,19 +77,22 @@ internal class TasksHistoryIo(
     override suspend fun modelSelection(sid: String): ModelSel? {
         val db = cliDb()
         if (!db.exists()) return null
-        return runCatching {
+        // Blocking JDBC on the interruptible edge: Kap.blocking keeps the
+        // cancellation contract, settled() keeps a domain failure a value
+        // (the old runCatching laundered CancellationException into null).
+        return Kap.blocking {
             DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot -> bot.cliQueries.modelSelection(sessionId = sid).executeAsOneOrNull() }
                     ?.let(::selectionOf)
             }
-        }.getOrNull()
+        }.settled().evalGraph().getOrNull()
     }
 
     /** The open-conversation resolver: freshest alive task of the bot's workspace. */
     override suspend fun freshestTask(workspacePath: String): TaskRow? {
         val index = tasksIndex()
         if (!index.exists()) return null
-        return runCatching {
+        return Kap.blocking {
             DriverManager.getConnection("jdbc:sqlite:${index.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot -> bot.tasksQueries.freshest(workspacePath = workspacePath).executeAsOneOrNull() }
                     ?.let {
@@ -96,18 +104,18 @@ internal class TasksHistoryIo(
                         )
                     }
             }
-        }.getOrNull()
+        }.settled().evalGraph().getOrNull()
     }
 
     /** The tombstone guard: a deleted/archived task must never be aimed at again. */
     override suspend fun taskAlive(sid: String): Boolean {
         val index = tasksIndex()
         if (!index.exists()) return false
-        return runCatching {
+        return Kap.blocking {
             DriverManager.getConnection("jdbc:sqlite:${index.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot -> bot.tasksQueries.aliveCount(taskId = sid).executeAsOne() > 0 }
             }
-        }.getOrDefault(false)
+        }.settled().evalGraph().getOrDefault(false)
     }
 
     /**
@@ -118,27 +126,26 @@ internal class TasksHistoryIo(
      * updated today, newest first, MAX 10 (the owner's cap). Same
      * read-only pattern as every other read here.
      */
-    override suspend fun subagentsToday(parentSid: String?, dayStartMs: Long): List<SubagentRow> =
-        withContext(Dispatchers.IO) {
-            val db = cliDb()
-            if (!db.exists()) return@withContext emptyList()
-            val parent = parentSid?.takeIf { it.isNotEmpty() }
-            runCatching {
-                DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
-                    conn.typed { bot ->
-                        if (parent != null) {
-                            bot.cliQueries.subagentsTodayOfParent(dayStart = dayStartMs, parentId = parent)
-                                .executeAsList()
-                                .map(::subagentRowOf)
-                        } else {
-                            bot.cliQueries.subagentsTodayAll(dayStart = dayStartMs)
-                                .executeAsList()
-                                .map(::subagentRowOf)
-                        }
+    override suspend fun subagentsToday(parentSid: String?, dayStartMs: Long): List<SubagentRow> {
+        val db = cliDb()
+        if (!db.exists()) return emptyList()
+        val parent = parentSid?.takeIf { it.isNotEmpty() }
+        return Kap.blocking {
+            DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
+                conn.typed { bot ->
+                    if (parent != null) {
+                        bot.cliQueries.subagentsTodayOfParent(dayStart = dayStartMs, parentId = parent)
+                            .executeAsList()
+                            .map(::subagentRowOf)
+                    } else {
+                        bot.cliQueries.subagentsTodayAll(dayStart = dayStartMs)
+                            .executeAsList()
+                            .map(::subagentRowOf)
                     }
                 }
-            }.getOrDefault(emptyList())
-        }
+            }
+        }.settled().evalGraph().getOrDefault(emptyList())
+    }
 
     /** One ended-subagent row, from either scope's generated row. */
     private fun subagentRowOf(row: SubagentsTodayAll): SubagentRow =
@@ -157,28 +164,27 @@ internal class TasksHistoryIo(
     override suspend fun subagentSessionIds(parentSid: String): List<String> {
         val db = cliDb()
         if (!db.exists()) return emptyList()
-        return runCatching {
+        return Kap.blocking {
             DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot -> bot.cliQueries.runningSubIds(parentId = parentSid).executeAsList() }
             }
-        }.getOrDefault(emptyList())
+        }.settled().evalGraph().getOrDefault(emptyList())
     }
 
     /** The /subagents ACTIVE view's stream-independent half: the parent's RUNNING children, titled, newest first. */
-    override suspend fun subagentsRunning(parentSid: String): List<RunningSubagent> =
-        withContext(Dispatchers.IO) {
-            val db = cliDb()
-            if (!db.exists()) return@withContext emptyList()
-            runCatching {
-                DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
-                    conn.typed { bot ->
-                        bot.cliQueries.runningSubsTitled(parentId = parentSid)
-                            .executeAsList()
-                            .map { RunningSubagent(sid = it.id, title = it.title.orEmpty(), lastMs = it.time_updated) }
-                    }
+    override suspend fun subagentsRunning(parentSid: String): List<RunningSubagent> {
+        val db = cliDb()
+        if (!db.exists()) return emptyList()
+        return Kap.blocking {
+            DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
+                conn.typed { bot ->
+                    bot.cliQueries.runningSubsTitled(parentId = parentSid)
+                        .executeAsList()
+                        .map { RunningSubagent(sid = it.id, title = it.title.orEmpty(), lastMs = it.time_updated) }
                 }
-            }.getOrDefault(emptyList())
-        }
+            }
+        }.settled().evalGraph().getOrDefault(emptyList())
+    }
 
     /**
      * The merge: fresh CLI sessions whose sid the index does NOT hold —
@@ -195,6 +201,16 @@ internal class TasksHistoryIo(
         .sortedByDescending { it.whenMs }
         .take(limit)
 
+    /** A synchronous read's domain fallback — cancellation always rethrows (the CE law). */
+    @Suppress("TooGenericExceptionCaught")
+    private inline fun <T> fallback(default: T, block: () -> T): T = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        default
+    }
+
     /**
      * The CLI db's own `session` table — the one store that holds a
      * /run-born conversation from BIRTH (interactive parents only: subagent
@@ -206,7 +222,7 @@ internal class TasksHistoryIo(
      */
     private fun newbornSessions(db: File, cutoffMs: Long, usage: Map<String, Usage>): List<TaskRow> {
         if (!db.exists()) return emptyList()
-        return runCatching {
+        return fallback(emptyList()) {
             DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot ->
                     bot.cliQueries.newborns(cutoff = cutoffMs).executeAsList().map { row ->
@@ -222,13 +238,13 @@ internal class TasksHistoryIo(
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     /** Latest model_usage per session, subagents excluded — Python's usage dict. */
     private fun usageBySession(db: File): Map<String, Usage> {
         if (!db.exists()) return emptyMap()
-        return runCatching {
+        return fallback(emptyMap()) {
             DriverManager.getConnection("jdbc:sqlite:${db.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot ->
                     bot.cliQueries.usageBySession().executeAsList().associate { row ->
@@ -240,7 +256,7 @@ internal class TasksHistoryIo(
                     }
                 }
             }
-        }.getOrDefault(emptyMap())
+        }
     }
 
     /**
@@ -252,7 +268,7 @@ internal class TasksHistoryIo(
      */
     private fun indexRows(index: File, usage: Map<String, Usage>, limit: Int): List<TaskRow> {
         if (!index.exists()) return emptyList()
-        return runCatching {
+        return fallback(emptyList()) {
             DriverManager.getConnection("jdbc:sqlite:${index.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot ->
                     val rows = mutableListOf<TaskRow>()
@@ -264,7 +280,7 @@ internal class TasksHistoryIo(
                     rows
                 }
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     /**
@@ -275,11 +291,11 @@ internal class TasksHistoryIo(
      */
     private fun indexSids(index: File): Set<String> {
         if (!index.exists()) return emptySet()
-        return runCatching {
+        return fallback(emptySet()) {
             DriverManager.getConnection("jdbc:sqlite:${index.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot -> bot.tasksQueries.indexSids().executeAsList().toSet() }
             }
-        }.getOrDefault(emptySet())
+        }
     }
 
     /**
