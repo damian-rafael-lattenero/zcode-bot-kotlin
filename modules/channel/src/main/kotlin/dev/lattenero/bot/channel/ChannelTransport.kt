@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.catchingResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,7 +55,7 @@ class UnixSocketTransport(private val socketPath: () -> File) : ChannelTransport
     override suspend fun connect(): Boolean = withContext(Dispatchers.IO) {
         val path = socketPath()
         if (!path.exists()) return@withContext false
-        runCatching {
+        catchingResult {
             val ch = SocketChannel.open(StandardProtocolFamily.UNIX)
             ch.connect(UnixDomainSocketAddress.of(path.absolutePath))
             ch.configureBlocking(true)

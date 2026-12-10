@@ -3211,7 +3211,9 @@ class BotCommands(
             is QueryAnswer.Failed -> "⚠️ Quota failed (${quotaAnswer.code}): ${PyText.esc(quotaAnswer.message ?: "?")}"
         }
         val usable = channelUsable(channel)
-        val direct = if (usable) null else quotaDirect?.let { run -> runCatching { run(providerId) }.getOrNull() }
+        val direct = if (usable) null else quotaDirect?.let { run ->
+            Kap { run(providerId) }.evalSettled().getOrNull()
+        }
         val base = when {
             usable -> channel
             direct != null -> direct

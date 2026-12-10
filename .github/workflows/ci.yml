@@ -18,7 +18,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: damian-rafael-lattenero/kap
-          ref: 42f93ebf4b876ded25129379ba903423fa7d379f
+          ref: d0760f44084abf4ec7bac2b855ca75e36243e3ff
           path: .kap-src
       - uses: actions/setup-java@v4
         with:

@@ -13,6 +13,7 @@ import kap.ProcessName
 import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
+import kap.catchingResult
 import kap.process
 import kap.repeat
 import kotlinx.coroutines.Dispatchers
@@ -141,7 +142,7 @@ class GlobalNoticesIo(
     private suspend fun readRows(floorMs: Long): List<TaskSignal> = withContext(Dispatchers.IO) {
         val index = File(File(baseDir, "v2"), "tasks-index.sqlite")
         if (!index.exists()) return@withContext emptyList()
-        runCatching {
+        catchingResult {
             DriverManager.getConnection("jdbc:sqlite:${index.absolutePath}", roProps()).use { conn ->
                 conn.typed { bot ->
                     bot.tasksQueries.notifyRows(floor = floorMs, lim = READ_CAP.toLong())

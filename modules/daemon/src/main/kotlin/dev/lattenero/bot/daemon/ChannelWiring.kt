@@ -2529,12 +2529,15 @@ private fun fleetCheckNow(rest: String, fromId: Long?, owner: Long?, logsDir: Fi
  * the last turn; `/diff all` = the whole session. The reply rides the
  * commands lane (text only): big files point at /file.
  */
+/** Pure JSON parse — never suspends, so a failure is a plain value. */
+private fun jsonObjectOrNull(text: String): JsonObject? =
+    runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+
 @Suppress("ReturnCount") // the honesty ladder: down, no conversation, answered, failed — one exit each
 private suspend fun diffNow(client: ChannelClient, history: TasksHistory, rest: String): String {
     val ctx = when (val answer = client.query(ChannelQuery.BotStatus)) {
-        is QueryAnswer.Ok -> (runCatching {
-            Json.parseToJsonElement(answer.resultJson) as? JsonObject
-        }.getOrNull()?.get("context") as? JsonObject) ?: return DIFF_DOWN
+        is QueryAnswer.Ok -> (jsonObjectOrNull(answer.resultJson)?.get("context") as? JsonObject)
+            ?: return DIFF_DOWN
         else -> return DIFF_DOWN
     }
     val taskId = (ctx.get("activeTaskId") as? JsonPrimitive)?.content
