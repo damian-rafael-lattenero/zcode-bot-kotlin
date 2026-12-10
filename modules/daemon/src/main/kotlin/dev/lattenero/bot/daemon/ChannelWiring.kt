@@ -85,6 +85,7 @@ import dev.lattenero.bot.daemon.notifications.NotificationsWire
 import dev.lattenero.bot.daemon.notifications.SubagentNotifs
 import dev.lattenero.bot.daemon.palette.PaletteStore
 import dev.lattenero.bot.daemon.notifications.WatchOps
+import dev.lattenero.bot.daemon.nuclear.AppRestartLadder
 import dev.lattenero.bot.daemon.nuclear.MacProcessEdge
 import dev.lattenero.bot.daemon.nuclear.NuclearLadder
 import dev.lattenero.bot.daemon.queue.InboundQueue
@@ -1858,6 +1859,14 @@ private fun buildPoller(
                 client.reset() // subscriptions die with the socket — the reconnect replays nothing stale
                 ladder.run().summary()
             }
+        },
+        appRestart = { mode ->
+            // /restart — THE APP ALONE (the owner's 10/12): the daemon's
+            // ladder walks the measured macOS rungs (polite osascript quit,
+            // or bootout→kill→reopen with --force). The 13/10 golden rule
+            // stands: the channel never kills its host — this speaks macOS
+            // from the daemon, exactly like the nuclear ladder.
+            AppRestartLadder(edge = MacProcessEdge()).run(mode).summary()
         },
         // Python's ctx_tasks + model_selection — the same two sqlite files the spectator reads
         history = history,

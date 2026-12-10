@@ -52,6 +52,8 @@ class NuclearLadderTest {
             return true
         }
 
+        override fun quitApp(): Boolean = true
+
         override fun uid(): Long = uid
     }
 

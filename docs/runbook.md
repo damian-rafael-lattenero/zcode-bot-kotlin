@@ -314,9 +314,13 @@ tail -f /tmp/deploy-fork.log
   terminal or the bot, never from a session you care about);
 - never flip the fork's own rules to "deploy on boot" again (that is the
   30/10 lesson encoded in the plist comment);
-- the sanctioned app restart is `/nuclear` **from the phone**, executed by
-  the daemon (`modules/daemon/.../nuclear/NuclearLadder.kt`), not by a
-  shell in the session.
+- the sanctioned app restarts are **from the phone**, executed by the
+  daemon, never by a shell in the session: `/restart` (polite osascript
+  quit — this app's quit usually only closes its window) and
+  `/restart --force` (launchd bootout → TERM/KILL survivors → reopen,
+  `modules/daemon/.../nuclear/AppRestartLadder.kt`) for the app ALONE;
+  `/nuclear` for the full reset (every run, every CLI, app and bot,
+  `NuclearLadder.kt`).
 
 ## 3. Diagnosing a silent bot — the ladder
 

@@ -51,6 +51,13 @@ interface ProcessEdge {
     /** `open -a ZCode` — LaunchServices brings the app up fresh. */
     fun openApp(): Boolean
 
+    /**
+     * `osascript -e 'tell application "ZCode" to quit'` — the POLITE half
+     * (/restart's bare mode). False = the request was refused outright
+     * (usually no running app, or the automation permission is off).
+     */
+    fun quitApp(): Boolean
+
     fun uid(): Long
 }
 
@@ -74,6 +81,9 @@ class MacProcessEdge : ProcessEdge {
         exec("/bin/kill", "-s", signal, pid.toString()).first == 0
 
     override fun openApp(): Boolean = exec("/usr/bin/open", "-a", "ZCode").first == 0
+
+    override fun quitApp(): Boolean =
+        exec("/usr/bin/osascript", "-e", """tell application "ZCode" to quit""").first == 0
 
     override fun uid(): Long = macosUid
 
