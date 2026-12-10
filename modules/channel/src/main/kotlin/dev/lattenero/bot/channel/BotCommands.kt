@@ -4,7 +4,7 @@ import dev.lattenero.bot.contracts.PyText
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kap.Kap
 import kap.evalGraph
-import kap.settled
+import kap.evalSettled
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
@@ -1984,12 +1984,12 @@ class BotCommands(
             // settled, not runCatching: a cancelled tap must not read "alive"
             // and fire a prompt (the old default(true) laundered the CE).
             val activeAlive = active == null ||
-                Kap { history.taskAlive(active) }.settled().evalGraph().getOrDefault(true)
+                Kap { history.taskAlive(active) }.evalSettled().getOrDefault(true)
             val open = openConversation(ws)
             // the selection dies with its task: a vanished sid falls back to
             // the standing laws instead of firing at a ghost
             val selection = selectedSid
-                ?.takeIf { Kap { history.taskAlive(it) }.settled().evalGraph().getOrDefault(false) }
+                ?.takeIf { Kap { history.taskAlive(it) }.evalSettled().getOrDefault(false) }
             if (selection == null) {
                 selectedSid = null
                 selectedTitle = null
@@ -2028,7 +2028,7 @@ class BotCommands(
     /** The open conversation: tasks-index first (sees idle tasks), listTasks as fallback. */
     @Suppress("ReturnCount") // one guard per source: the index row, then each channel fallback
     private suspend fun openConversation(workspacePath: String): TaskBrief? {
-        Kap { history.freshestTask(workspacePath) }.settled().evalGraph().getOrNull()?.let { row ->
+        Kap { history.freshestTask(workspacePath) }.evalSettled().getOrNull()?.let { row ->
             return TaskBrief(id = row.sid, title = row.title, updatedAt = row.whenMs)
         }
         // fallback: the channel's own view (running metas, most recently updated)
@@ -3290,7 +3290,7 @@ class BotCommands(
         val rows = if (ctx == ContextAnswer.Degraded) {
             emptyList()
         } else {
-            Kap { history.ctxTasks(CTX_CAP) }.settled().evalGraph().getOrDefault(emptyList())
+            Kap { history.ctxTasks(CTX_CAP) }.evalSettled().getOrDefault(emptyList())
         }
         val reply = when {
             ctx == ContextAnswer.Degraded -> BotReply(DEGRADED)
@@ -4030,7 +4030,7 @@ class BotCommands(
      * cell share this string; null when no selection is persisted.
      */
     private suspend fun modelValue(taskId: String, mode: String): String? {
-        val sel = Kap { history.modelSelection(taskId) }.settled().evalGraph().getOrNull() ?: return null
+        val sel = Kap { history.modelSelection(taskId) }.evalSettled().getOrNull() ?: return null
         return "${sel.modelId} · 🧠 ${sel.reasoningLevel} · 🎛 ${modeLabel(mode)}"
     }
 

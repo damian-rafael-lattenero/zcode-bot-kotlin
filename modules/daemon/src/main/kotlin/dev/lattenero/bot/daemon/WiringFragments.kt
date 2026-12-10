@@ -14,8 +14,7 @@ import dev.lattenero.bot.channel.ToolOutputPages
 import dev.lattenero.bot.daemon.db.typed
 import dev.lattenero.bot.daemon.spectator.ToolBox
 import kap.Kap
-import kap.evalGraph
-import kap.settled
+import kap.evalSettled
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -155,7 +154,7 @@ internal suspend fun finalTurnOf(
     // settled, not runCatching: a cancelled seal must cancel the caller;
     // the old catch-all turned it into ws=null and kept retrying a snapshot
     // that could not answer (the outage this file's header documents).
-    val ws = Kap { workspaceOf(taskId) }.settled().evalGraph().getOrNull()
+    val ws = Kap { workspaceOf(taskId) }.evalSettled().getOrNull()
     repeat(FINAL_ANSWER_ATTEMPTS) { attempt ->
         val attemptNo = attempt + 1
         when (val answer = query(ChannelQuery.TaskSnapshot(taskId, ws, messageLimit = 1))) {
@@ -190,7 +189,7 @@ internal suspend fun modelInForceOf(
     workspaceOf: suspend (String) -> String?,
     log: (String) -> Unit,
 ): String? {
-    val ws = Kap { workspaceOf(taskId) }.settled().evalGraph().getOrNull()
+    val ws = Kap { workspaceOf(taskId) }.evalSettled().getOrNull()
     return when (val answer = query(ChannelQuery.ModelSelection(workspacePath = ws))) {
         is QueryAnswer.Ok -> PlanMenu.parse(answer.resultJson)?.model
         else -> {
@@ -221,7 +220,7 @@ internal suspend fun enforceDefaultModeOnRunStart(
     workspaceOf: suspend (String) -> String?,
     log: (String) -> Unit,
 ) {
-    val ws = Kap { workspaceOf(taskId) }.settled().evalGraph().getOrNull()
+    val ws = Kap { workspaceOf(taskId) }.evalSettled().getOrNull()
     val snapshot = query(ChannelQuery.TaskSnapshot(taskId, ws, messageLimit = 1))
     val current = (snapshot as? QueryAnswer.Ok)?.let { ModeMenu.currentFrom(it.resultJson) }
     if (snapshot !is QueryAnswer.Ok || current != null) {

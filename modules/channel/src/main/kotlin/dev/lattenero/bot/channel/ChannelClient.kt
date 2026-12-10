@@ -14,10 +14,10 @@ import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.evalGraph
+import kap.evalSettled
 import kap.process
 import kap.repeat
 import kap.retry
-import kap.settled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -327,7 +327,7 @@ class ChannelClient(
             // settled, not runCatching: a cancelled resubscribe must cancel
             // the caller, never log as a failed frame and keep a dead entry.
             Kap { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
-                .settled().evalGraph()
+                .evalSettled()
                 .fold(
                     onSuccess = {
                         logger.info { "channel resubscribed taskId=$taskId (frame sent — the stream proves it)" }
@@ -617,7 +617,7 @@ class ChannelClient(
         subscriptions.update { current -> current + (taskId to workspacePath) }
         val live = session ?: return
         Kap { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
-            .settled().evalGraph()
+            .evalSettled()
             .fold(
                 onSuccess = { logger.info { "channel subscribed taskId=$taskId (frame sent)" } },
                 onFailure = { logger.warn { "channel subscribe taskId=$taskId failed: ${it.message}" } },
@@ -650,7 +650,7 @@ class ChannelClient(
         if (!remembered) return
         val live = session ?: return
         Kap { live.fire(ClientFrame.Unsubscribe("u${ids.incrementAndGet()}", taskId)) }
-            .settled().evalGraph()
+            .evalSettled()
             .fold(
                 onSuccess = { logger.info { "channel unsubscribed taskId=$taskId (frame sent)" } },
                 onFailure = { logger.warn { "channel unsubscribe taskId=$taskId failed: ${it.message}" } },
