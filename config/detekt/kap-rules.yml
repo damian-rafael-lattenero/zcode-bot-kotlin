@@ -11,3 +11,5 @@ kap:
     active: true
   RunCatchingInSuspend:
     active: true
+  RunBlockingInSuspend:
+    active: true
