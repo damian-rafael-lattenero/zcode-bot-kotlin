@@ -3,10 +3,10 @@ package dev.lattenero.bot.transport
 import dev.lattenero.bot.contracts.OutboxItem
 import dev.lattenero.bot.contracts.PyText
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kap.fs.AtomicFile
-import kap.fs.Flock
+import kap.catchingResult
 import kap.fs.LockDeadline
 import kap.fs.PollInterval
+import kap.fs.Store
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -30,17 +30,30 @@ private val log = KotlinLogging.logger {}
  * The file contract is Python's outbox.json verbatim — a JSON array of
  * {"ts": int, "text": str} written with json.dump(ensure_ascii=False)
  * separators (PyText.jsonDumps) — so both bots can hold the queue
- * during the cutover. The cross-process pattern is state.AtomicStore's:
- * flock on a sidecar .lock (10 s deadline, a pathological hold degrades
- * with an exception instead of freezing), read-modify-write inside,
- * sends ALWAYS outside (the 15:47 self-deadlock lesson — flock is not
+ * during the cutover. The cross-process read-modify-write is
+ * [kap.fs.Store]: flock on a sidecar .lock (10 s deadline), the codec at
+ * the boundary, the atomic whole-file write inside; sends ALWAYS run
+ * outside the lock (the 15:47 self-deadlock lesson — flock is not
  * reentrant across fds).
  */
 class Outbox(
     private val path: File,
     private val now: () -> Double = { System.currentTimeMillis() / MILLIS_PER_SECOND },
-    private val timeSource: TimeSource = TimeSource.Monotonic,
+    timeSource: TimeSource = TimeSource.Monotonic,
 ) {
+    private val codec = object : Store.Codec<JsonElement> {
+        override fun decode(text: String): JsonElement = Json.parseToJsonElement(text)
+        override fun encode(value: JsonElement): String = PyText.jsonDumps(value)
+    }
+
+    private val store = Store(
+        path,
+        codec,
+        LockDeadline(FLOCK_TIMEOUT),
+        PollInterval(POLL),
+        timeSource,
+    )
+
     /**
      * Enqueues a message: text capped to CH_REPLY code points, the box keeps
      * the LAST [MAX_BOX]. [loud] rides the item (24/11): a key-moment
@@ -58,7 +71,7 @@ class Outbox(
             markup?.let { put("markup", it) }
         }
         try {
-            updateCrossProcess(default = JsonArray(emptyList())) { box ->
+            store.update { box ->
                 val list = (box as? JsonArray)?.toMutableList() ?: mutableListOf()
                 list.add(item)
                 JsonArray(list.takeLast(MAX_BOX))
@@ -71,30 +84,25 @@ class Outbox(
     }
 
     /**
-     * The flush's swap: take everything, leave []. Returns null when the
-     * flock deadline expires — nothing is lost, the caller just waits
-     * for the next cycle.
+     * The flush's swap: read the box, leave it empty, answer what was taken —
+     * one lock acquisition, no window between the read and the clear.
+     * Returns null when the flock deadline expires — nothing is lost, the
+     * caller just waits for the next cycle.
      */
-    suspend fun takeAll(): List<OutboxItem>? {
-        var taken: List<OutboxItem> = emptyList()
-        return try {
-            updateCrossProcess(default = JsonArray(emptyList())) { box ->
-                taken = box.asBox()
-                JsonArray(emptyList())
-            }
-            taken
-        } catch (e: IOException) {
-            log.warn { "outbox_flush swap: ${e.message}" }
-            null
-        }
+    suspend fun takeAll(): List<OutboxItem>? = try {
+        val taken = store.swap { JsonArray(emptyList()) }
+        (taken ?: JsonArray(emptyList())).asBox()
+    } catch (e: IOException) {
+        log.warn { "outbox_flush swap: ${e.message}" }
+        null
     }
 
     /** Failed sends go back to the FRONT (they are the oldest). */
     suspend fun putBack(remaining: List<OutboxItem>) {
         if (remaining.isEmpty()) return
         try {
-            updateCrossProcess(default = JsonArray(emptyList())) { box ->
-                JsonArray(remaining.map { it.toJson() } + box.asBox().map { it.toJson() })
+            store.update { box ->
+                JsonArray(remaining.map { it.toJson() } + box?.asBox().orEmpty().map { it.toJson() })
             }
         } catch (e: IOException) {
             log.warn { "outbox_flush put_back (${remaining.size} lost): ${e.message}" }
@@ -107,43 +115,10 @@ class Outbox(
      * WITHOUT the flock: every write lands as an atomic rename, so a reader
      * always sees one whole generation of the file.
      */
-    fun depth(): Int = (read() as? JsonArray)?.size ?: 0
+    fun depth(): Int = (readDirect() as? JsonArray)?.size ?: 0
 
-    // ── the AtomicStore pattern ───────────────────────────────────────────
-
-    /**
-     * update_cross_process: the cross-process read-modify-write behind
-     * kap-fs's [Flock] — the same 10 s deadline and 100 ms poll this class
-     * carried by hand (kap-fs absorbed the flock from this very outbox, so
-     * one implementation again). [fn] receives the current box (the default
-     * when the file is missing or broken) and returns the new box — null
-     * means "don't write" (update's contract). Deadline exhaustion throws
-     * kap-fs's `FlockTimeoutException`, an IOException with the same
-     * "lock held by another process (possible nesting)" verdict.
-     */
-    private suspend fun updateCrossProcess(default: JsonElement, fn: (JsonElement) -> JsonElement?): JsonElement? {
-        log.debug { "outbox flock acquire: ${path.name}.lock" }
-        return Flock(File(path.path + ".lock"), timeSource).withLock(
-            deadline = LockDeadline(FLOCK_TIMEOUT),
-            poll = PollInterval(POLL),
-        ) {
-            val cur = read() ?: default
-            val new = fn(cur)
-            if (new != null) write(new)
-            new
-        }
-    }
-
-    private fun read(): JsonElement? = try {
-        Json.parseToJsonElement(path.readText())
-    } catch (_: Exception) {
-        null // missing file or broken JSON → the caller's default
-    }
-
-    /** _write_nolock: the kap-fs atomic whole-file write (tmp+fsync+rename inside). */
-    private fun write(data: JsonElement) {
-        AtomicFile.write(path, PyText.jsonDumps(data).toByteArray(Charsets.UTF_8))
-    }
+    private fun readDirect(): JsonElement? =
+        catchingResult { Json.parseToJsonElement(path.readText()) }.getOrNull()
 
     private fun JsonElement.asBox(): List<OutboxItem> =
         (this as? JsonArray)?.let { OutboxItem.Box.fromJson(it) } ?: emptyList()
