@@ -17,6 +17,7 @@ import kap.evalGraph
 import kap.process
 import kap.repeat
 import kap.retry
+import kap.settled
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -323,12 +324,17 @@ class ChannelClient(
     private suspend fun replaySubscriptions(live: Session) {
         val entries = subscriptions.current.toList()
         for ((taskId, workspacePath) in entries) {
-            runCatching { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
-                .onSuccess {
-                    logger.info { "channel resubscribed taskId=$taskId (frame sent — the stream proves it)" }
-                    onResubscribed(taskId)
-                }
-                .onFailure { logger.warn { "channel resubscribe taskId=$taskId failed: ${it.message}" } }
+            // settled, not runCatching: a cancelled resubscribe must cancel
+            // the caller, never log as a failed frame and keep a dead entry.
+            Kap { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
+                .settled().evalGraph()
+                .fold(
+                    onSuccess = {
+                        logger.info { "channel resubscribed taskId=$taskId (frame sent — the stream proves it)" }
+                        onResubscribed(taskId)
+                    },
+                    onFailure = { logger.warn { "channel resubscribe taskId=$taskId failed: ${it.message}" } },
+                )
         }
     }
 
@@ -610,9 +616,12 @@ class ChannelClient(
     suspend fun subscribe(taskId: String, workspacePath: String) {
         subscriptions.update { current -> current + (taskId to workspacePath) }
         val live = session ?: return
-        runCatching { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
-            .onSuccess { logger.info { "channel subscribed taskId=$taskId (frame sent)" } }
-            .onFailure { logger.warn { "channel subscribe taskId=$taskId failed: ${it.message}" } }
+        Kap { live.fire(ClientFrame.Subscribe("s${ids.incrementAndGet()}", taskId, workspacePath)) }
+            .settled().evalGraph()
+            .fold(
+                onSuccess = { logger.info { "channel subscribed taskId=$taskId (frame sent)" } },
+                onFailure = { logger.warn { "channel subscribe taskId=$taskId failed: ${it.message}" } },
+            )
     }
 
     /**
@@ -640,9 +649,12 @@ class ChannelClient(
         }
         if (!remembered) return
         val live = session ?: return
-        runCatching { live.fire(ClientFrame.Unsubscribe("u${ids.incrementAndGet()}", taskId)) }
-            .onSuccess { logger.info { "channel unsubscribed taskId=$taskId (frame sent)" } }
-            .onFailure { logger.warn { "channel unsubscribe taskId=$taskId failed: ${it.message}" } }
+        Kap { live.fire(ClientFrame.Unsubscribe("u${ids.incrementAndGet()}", taskId)) }
+            .settled().evalGraph()
+            .fold(
+                onSuccess = { logger.info { "channel unsubscribed taskId=$taskId (frame sent)" } },
+                onFailure = { logger.warn { "channel unsubscribe taskId=$taskId failed: ${it.message}" } },
+            )
     }
 
     /**
