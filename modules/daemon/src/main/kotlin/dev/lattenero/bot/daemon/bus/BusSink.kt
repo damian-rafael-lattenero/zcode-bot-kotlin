@@ -6,6 +6,9 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import kap.Kap
+import kap.blocking
+import kap.evalSettled
 
 /**
  * The append-only JSONL sink (ADR-019): agent-brain tails
@@ -79,13 +82,13 @@ class BusSink(private val file: File, private val log: (String) -> Unit = {}) {
     }
 
     /** A failed write must not leave a torn tail: cut the file back to its pre-write length. */
-    private fun rollbackTo(length: Long) {
-        try {
-            if (file.exists() && file.length() > length) {
-                RandomAccessFile(file, "rw").use { it.setLength(length) }
-            }
-        } catch (_: Exception) {
+    private suspend fun rollbackTo(length: Long) {
+        if (!file.exists() || file.length() <= length) return
+        Kap.blocking {
+            RandomAccessFile(file, "rw").use { it.setLength(length) }
+        }.evalSettled().onFailure {
             // the tailer's own shrink detection is the second line of defense
+            log("bus rollback failed: ${it.message}")
         }
     }
 }

@@ -3,10 +3,11 @@ package dev.lattenero.bot.channel
 import dev.lattenero.bot.contracts.PyText
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kap.Kap
+import kap.Timeout
 import kap.evalGraph
 import kap.evalSettled
+import kap.timeout
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -2052,9 +2053,9 @@ class BotCommands(
         when (
             // M2: the tap's budget — a degraded channel answers FALSE in
             // 1.5 s instead of freezing the tap behind the query's 15 s ACK.
-            val answer = withTimeoutOrNull(QUERY_BUDGET) {
-                ops.query(ChannelQuery.ActiveTaskIds(workspacePath))
-            }
+            val answer = Kap { ops.query(ChannelQuery.ActiveTaskIds(workspacePath)) }
+                .timeout(Timeout(QUERY_BUDGET), null)
+                .evalGraph()
         ) {
             is QueryAnswer.Ok -> taskId in parseStrings(answer.resultJson)
             else -> false // degraded guess: fire — the channel's own «task running» reply still speaks
@@ -3925,7 +3926,9 @@ class BotCommands(
     private suspend fun contextAnswer(): ContextAnswer = when (
         // M2: the tap's budget — a dead channel answers DEGRADED in 2 s
         // instead of freezing every later tap behind the 15 s ACK.
-        val answer = withTimeoutOrNull(CONTEXT_BUDGET) { ops.query(ChannelQuery.BotStatus) }
+        val answer = Kap { ops.query(ChannelQuery.BotStatus) }
+            .timeout(Timeout(CONTEXT_BUDGET), null)
+            .evalGraph()
     ) {
         is QueryAnswer.Ok -> {
             val root = parse(answer.resultJson) ?: return ContextAnswer.Degraded

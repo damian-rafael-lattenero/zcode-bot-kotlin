@@ -13,16 +13,17 @@ import kap.ProcessName
 import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
+import kap.Timeout
 import kap.evalGraph
 import kap.evalSettled
 import kap.process
 import kap.repeat
 import kap.retry
+import kap.timeout
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -120,7 +121,7 @@ private class Session(val transport: ChannelTransport) {
         pending[id] = deferred
         try {
             write.withLock { transport.writeLine(encodeClient(frame)) }
-            return withTimeout(timeout) { deferred.await() }
+            return Kap { deferred.await() }.timeout(Timeout(timeout)).evalGraph()
         } finally {
             pending.remove(id)
         }

@@ -32,6 +32,8 @@ import kap.ProcessStoppedException
 import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
+import kap.blocking
+import kap.evalGraph
 import kap.fs.Heartbeat
 import kap.process
 import kap.repeat
@@ -195,7 +197,7 @@ fun main(args: Array<String>) {
 
     val zconn = Kap {
         withContext(MDCContext(mapOf(COMPONENT_KEY to WATCHER))) {
-            val outcome = zconnWatch.pass()
+            val outcome = Kap.blocking { zconnWatch.pass() }.evalGraph()
             zconnWatch.speak(outcome)
             // E2: the episode machine's SPOKEN transitions — the same
             // notices the chat already receives, counted

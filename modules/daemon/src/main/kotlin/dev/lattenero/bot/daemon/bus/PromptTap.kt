@@ -4,11 +4,15 @@ import dev.lattenero.bot.channel.ChannelClient
 import dev.lattenero.bot.channel.ChannelQuery
 import dev.lattenero.bot.channel.ChannelQuery.BotStatus
 import dev.lattenero.bot.channel.QueryAnswer
+import kap.Kap
+import kap.Timeout
+import kap.evalGraph
+import kap.timeout
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlin.time.Duration.Companion.milliseconds
 
 /** The bot's current target: the active task and its workspace (both may be absent). */
 data class PromptContext(val sid: String, val ws: String?)
@@ -64,7 +68,7 @@ class PromptTap(
  */
 @Suppress("TooGenericExceptionCaught", "SwallowedException") // a hint is a hint: any failure means "not at hand"
 internal suspend fun activePromptContext(client: ChannelClient): PromptContext? =
-    withTimeoutOrNull(PROMPT_CONTEXT_TIMEOUT_MS) {
+    Kap {
         try {
             when (val answer = client.query(BotStatus)) {
                 is QueryAnswer.Ok -> {
@@ -78,12 +82,12 @@ internal suspend fun activePromptContext(client: ChannelClient): PromptContext? 
                 else -> null
             }
         } catch (e: CancellationException) {
-            // cancellation is not "not at hand": a timeout still resolves
-            // to null via withTimeoutOrNull, a cancelled caller rethrows
+            // cancellation is not "not at hand": the budget's expiry is the
+            // operator's own default, a cancelled caller rethrows
             throw e
         } catch (e: Exception) {
             null
         }
-    }
+    }.timeout(Timeout(PROMPT_CONTEXT_TIMEOUT_MS.milliseconds), null).evalGraph()
 
 private const val PROMPT_CONTEXT_TIMEOUT_MS = 500L

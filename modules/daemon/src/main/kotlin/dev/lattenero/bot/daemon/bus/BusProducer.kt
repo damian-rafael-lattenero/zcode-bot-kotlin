@@ -4,6 +4,10 @@ import dev.lattenero.bot.channel.ServerFrame
 import dev.lattenero.bot.channel.TurnVoice
 import dev.lattenero.bot.contracts.BusWire
 import dev.lattenero.bot.contracts.PyText
+import kap.Kap
+import kap.Timeout
+import kap.evalGraph
+import kap.timeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +16,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -21,6 +24,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
 import kotlin.math.round
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * U1b's PRODUCER (ADR-019): the daemon publishes the turn's six bus events
@@ -334,7 +338,9 @@ class BusProducer(
         // the snapshot lives on the SAME socket the frame arrived on: query it
         // OFF the read loop (the live view does the same from its own tick)
         scope.launch {
-            val reply = withTimeoutOrNull(REPLY_TIMEOUT_MS) { finalTurn(frame.taskId)?.conclusion }
+            val reply = Kap { finalTurn(frame.taskId)?.conclusion }
+                .timeout(Timeout(REPLY_TIMEOUT_MS.milliseconds), null)
+                .evalGraph()
             if (reply.isNullOrBlank()) {
                 log("bus: turn.completed ${frame.taskId} without reply text (snapshot unavailable) — empty reply said")
             }

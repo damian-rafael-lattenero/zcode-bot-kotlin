@@ -69,11 +69,15 @@ import dev.lattenero.bot.daemon.effects.StreamEffect
 import kap.Backpressure
 import kap.Convergence
 import kap.converge
+import kap.evalGraph
 import kap.ItemBudget
+import kap.Kap
 import kap.KapProcess
 import kap.MailboxEvent
 import kap.MailboxName
 import kap.SlotCount
+import kap.Timeout
+import kap.timeout
 import dev.lattenero.bot.daemon.metrics.AttachClock
 import dev.lattenero.bot.daemon.metrics.HandlerVerb
 import dev.lattenero.bot.daemon.metrics.Metrics
@@ -108,7 +112,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -1471,9 +1474,9 @@ private suspend fun recoverAfterReconnect(
     taskId: String,
 ) {
     val workspacePath = client.subscriptionWs(taskId) ?: return
-    val answer = withTimeoutOrNull(SNAPSHOT_BUDGET) {
+    val answer = Kap {
         client.query(ChannelQuery.TaskSnapshot(taskId, workspacePath, messageLimit = 1))
-    }
+    }.timeout(Timeout(SNAPSHOT_BUDGET), null).evalGraph()
     val resultJson = (answer as? QueryAnswer.Ok)?.resultJson ?: return
     InterventionsWatch.pendingQuestionEvents(resultJson).forEach { event ->
         val frame = ServerFrame.StreamEvent(
@@ -2581,7 +2584,7 @@ private suspend fun answerCallback(api: TgApi, callbackId: String, text: String?
     try {
         // M2: the toast's own budget — a dead Telegram costs 2 s, never the
         // request's 35 s, and the tap's action has already run.
-        val sent = withTimeoutOrNull(TOAST_BUDGET) {
+        val sent = Kap {
             api.call(
                 "answerCallbackQuery",
                 buildJsonObject {
@@ -2589,7 +2592,7 @@ private suspend fun answerCallback(api: TgApi, callbackId: String, text: String?
                     if (text != null) put("text", text)
                 },
             )
-        }
+        }.timeout(Timeout(TOAST_BUDGET), null).evalGraph()
         if (sent == null) logger.warn { "answerCallbackQuery exceeded $TOAST_BUDGET (the tap's action still ran)" }
     } catch (e: CancellationException) {
         throw e // cancellation is not a toast failure — the cancelled job keeps cancelling
