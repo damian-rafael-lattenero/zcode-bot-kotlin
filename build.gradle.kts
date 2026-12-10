@@ -10,9 +10,10 @@ group = "dev.lattenero"
 version = "0.1.0"
 
 // ── kap version per environment ────────────────────────────────────────────
-// Local dev resolves the unpublished 6.0.0 from mavenLocal; GitHub CI has no
-// local repo, so the workflow sets ORG_GRADLE_PROJECT_kapVersion=5.8.0 (the
-// Central release). kap-detekt-rules keeps its own pinned version.
+// 6.0.0 is a local-only release: local dev resolves it from mavenLocal, and
+// GitHub CI builds the JVM artifacts from a pinned kap checkout before the
+// build (publishJvmToMavenLocal -PskipSigning). kap-detekt-rules keeps its
+// own pinned version.
 val kapVersion = providers.gradleProperty("kapVersion").orElse("6.0.0")
 subprojects {
     configurations.configureEach {
