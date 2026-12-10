@@ -10,14 +10,12 @@ import dev.lattenero.bot.contracts.ShadowDecision
 import dev.lattenero.bot.daemon.send.SendLeg
 import dev.lattenero.bot.transport.messageIdOf
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Concurrency
+import kap.Kap
+import kap.blocking
+import kap.evalGraph
+import kap.traverse
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -72,7 +70,6 @@ class CarbonLane(
 ) {
 
     /** At most two Chrome renders at once: sharp pages without a render farm. */
-    private val renderGate = Semaphore(HTML_CONCURRENCY)
 
     /** Which press the cards will ride — the boot line's honest word. */
     fun designed(): Boolean = html?.available() == true
@@ -105,11 +102,9 @@ class CarbonLane(
     private suspend fun htmlPages(card: CarbonCard): List<File>? {
         val press = html ?: return null
         val docs = CarbonPages.of(card.doc)
-        val results = coroutineScope {
-            docs.map { doc ->
-                async(Dispatchers.IO) { renderGate.withPermit { press.press(CARBON, doc) } }
-            }.awaitAll()
-        }
+        val results = docs.traverse(Concurrency(HTML_CONCURRENCY)) { doc ->
+            Kap.blocking { press.press(CARBON, doc) }
+        }.evalGraph()
         val ready = results.filterIsInstance<PressResult.Ready>().flatMap { it.pages }
         if (results.any { it !is PressResult.Ready }) press.clean(ready)
         return if (results.all { it is PressResult.Ready }) ready.takeIf { it.isNotEmpty() } else null
@@ -122,7 +117,7 @@ class CarbonLane(
             language = card.language ?: CarbonText.languageOf(card.doc),
         )
         // capLines = false: a born image has no text above to hold the rest
-        val result = withContext(Dispatchers.IO) { press.press(CARBON, shot, capLines = false) }
+        val result = Kap.blocking { press.press(CARBON, shot, capLines = false) }.evalGraph()
         return (result as? PressResult.Ready)?.pages
     }
 
