@@ -67,6 +67,8 @@ import dev.lattenero.bot.daemon.history.SEQUENCE_LINE_DIFFER
 import dev.lattenero.bot.daemon.history.TasksHistoryIo
 import dev.lattenero.bot.daemon.effects.StreamEffect
 import kap.Backpressure
+import kap.Convergence
+import kap.converge
 import kap.ItemBudget
 import kap.KapProcess
 import kap.MailboxEvent
@@ -1503,11 +1505,18 @@ internal const val BOOT_LADDER_POLL_MS = 2_000L
  */
 private suspend fun awaitChannelUp(connected: () -> Boolean): Boolean {
     val steps = (BOOT_LADDER_WAIT_MS / BOOT_LADDER_POLL_MS).toInt()
-    repeat(steps) {
-        if (connected()) return true
-        delay(BOOT_LADDER_POLL_MS)
-    }
-    return connected()
+    // converge is the lawful bounded poll: the step count IS the deadline.
+    // The state carries (checks, verdict): converge returns its own state type.
+    return converge(0 to false) { (checked, _) ->
+        when {
+            connected() -> Convergence.Stop(checked to true)
+            checked >= steps -> Convergence.Stop(checked to false)
+            else -> {
+                delay(BOOT_LADDER_POLL_MS)
+                Convergence.Next((checked + 1) to false)
+            }
+        }
+    }.second
 }
 
 /** ADR-019's append-only file (agent-brain's FileTailer owns the read side). */

@@ -1,6 +1,8 @@
 package dev.lattenero.bot.daemon.nuclear
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Convergence
+import kap.converge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlin.time.Duration
@@ -286,16 +288,19 @@ class NuclearLadder(
         return hello
     }
 
-    /** The hello poll: bounded by BOTH a poll count and the wall clock — never a hand-rolled wait loop. */
-    @Suppress("ReturnCount") // one verdict per early exit: hello landed, clock ran out, polls ran out
-    private suspend fun pollHello(deadlineMs: Long): Boolean {
-        for (poll in 1..HELLO_POLLS) {
-            if (helloOk()) return true
-            if (clock() >= deadlineMs) return false
-            delay(HELLO_POLL_EVERY)
-        }
-        return false
-    }
+    /** The hello poll: bounded by BOTH a poll count and the wall clock — one converge state machine. */
+    private suspend fun pollHello(deadlineMs: Long): Boolean =
+        converge<Pair<Int, Boolean>>(0 to false) { (polls, _) ->
+            when {
+                helloOk() -> Convergence.Stop(polls to true)
+                clock() >= deadlineMs -> Convergence.Stop(polls to false)
+                polls + 1 >= HELLO_POLLS -> Convergence.Stop(polls to false)
+                else -> {
+                    delay(HELLO_POLL_EVERY)
+                    Convergence.Next((polls + 1) to false)
+                }
+            }
+        }.second
 
     /** One kill rung walked: fire, wait its grace, re-census. Answers the survivors. */
     private suspend fun fireRung(pids: List<Long>, rung: String): List<Long> {

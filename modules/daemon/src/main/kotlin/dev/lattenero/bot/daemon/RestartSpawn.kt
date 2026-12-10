@@ -6,6 +6,8 @@ import dev.lattenero.bot.daemon.nuclear.ProcessEdge
 import dev.lattenero.bot.daemon.nuclear.appPidsOf
 import dev.lattenero.bot.daemon.nuclear.freshAppPidOf
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Convergence
+import kap.converge
 import kotlinx.coroutines.delay
 import java.io.File
 import kotlin.time.Duration
@@ -75,15 +77,22 @@ internal class RestartSpawn(
      * and the poll cap end the wait honestly. Never runs when the script
      * itself failed (a resurrection would read as a restart).
      */
-    @Suppress("ReturnCount") // one verdict per early exit: the fresh pid, the deadline, the poll cap
     private suspend fun awaitFreshPid(before: List<Long>): Long? {
         val deadline = clock() + OPEN_TIMEOUT.inWholeMilliseconds
-        repeat(OPEN_POLLS) {
-            freshAppPidOf(before, edge.psPidComm())?.let { return it }
-            if (clock() >= deadline) return null
-            delay(OPEN_EVERY)
-        }
-        return null
+        // converge is the lawful bounded poll: the fresh pid, the deadline and
+        // the poll cap are the three verdicts of one state machine.
+        return converge<Pair<Int, Long?>>(0 to null) { (probes, _) ->
+            val fresh = freshAppPidOf(before, edge.psPidComm())
+            when {
+                fresh != null -> Convergence.Stop(probes to fresh)
+                clock() >= deadline -> Convergence.Stop(probes to null)
+                probes + 1 >= OPEN_POLLS -> Convergence.Stop(probes to null)
+                else -> {
+                    delay(OPEN_EVERY)
+                    Convergence.Next((probes + 1) to null)
+                }
+            }
+        }.second
     }
 }
 
