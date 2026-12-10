@@ -27,8 +27,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
 import java.sql.DriverManager
 import java.util.Properties
 import kotlin.time.Duration
@@ -201,13 +201,7 @@ class GlobalNoticesIo(
             }
         }
         try {
-            stateFile.parentFile?.mkdirs()
-            val tmp = File(stateFile.parentFile, stateFile.name + ".tmp")
-            FileOutputStream(tmp).use {
-                it.write(root.toString().toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(stateFile)) throw IOException("atomic rename failed: $stateFile")
+            AtomicFile.writeText(stateFile, root.toString())
         } catch (e: IOException) {
             logger.warn { "global notices state save failed: ${e.message} (worst case one notice repeats)" }
         }

@@ -18,7 +18,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import org.slf4j.LoggerFactory
 import java.io.File
-import java.io.FileOutputStream
+import java.io.IOException
+import kap.fs.AtomicFile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -103,14 +104,8 @@ class QuotaWatch(
     @Suppress("TooGenericExceptionCaught") // a failed persist is ONE log line: the alert still goes out
     internal fun save(state: QuotaAlertState) {
         try {
-            stateFile.parentFile?.mkdirs()
-            val tmp = File(stateFile.parentFile, stateFile.name + ".tmp")
-            FileOutputStream(tmp).use {
-                it.write(json.encodeToString(QuotaAlertState.serializer(), state).toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(stateFile)) throw java.io.IOException("atomic rename failed: $stateFile")
-        } catch (e: Exception) {
+            AtomicFile.writeText(stateFile, json.encodeToString(QuotaAlertState.serializer(), state))
+        } catch (e: IOException) {
             log.warn("quota-alerts state not saved ({}) — the next pass may repeat one alert", e.message)
         }
     }

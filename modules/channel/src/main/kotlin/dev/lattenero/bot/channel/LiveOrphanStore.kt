@@ -8,6 +8,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
+import java.io.IOException
+import kap.fs.AtomicFile
 
 /**
  * The live view's one durable fact: the status message currently being
@@ -35,11 +37,8 @@ class LiveOrphanStore(private val file: File) {
             put("task_id", taskId)
         }
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File("${file.path}.tmp")
-            tmp.writeText(body.toString())
-            tmp.renameTo(file)
-        } catch (e: Exception) {
+            AtomicFile.writeText(file, body.toString())
+        } catch (e: IOException) {
             logger.debug(e) { "orphan seal never persisted (file=${file.path})" }
         }
     }

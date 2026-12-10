@@ -22,8 +22,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
 import java.sql.DriverManager
 import java.util.Properties
 import kotlin.time.Duration
@@ -166,21 +166,10 @@ class SubagentNotifs(
                     )
                 }
             }
-            stateFile.parentFile?.mkdirs()
-            atomicWrite(stateFile, root.toString().toByteArray(Charsets.UTF_8))
+            AtomicFile.write(stateFile, root.toString().toByteArray(Charsets.UTF_8))
         } catch (e: IOException) {
             logger.warn(e) { "subagent-notifs state save failed — worst case a transition repeats once" }
         }
-    }
-
-    /** tmp + fsync + rename — the cross-process write invariant (state/store.py). */
-    private fun atomicWrite(target: File, bytes: ByteArray) {
-        val tmp = File(target.parentFile, target.name + TMP_SUFFIX)
-        FileOutputStream(tmp).use {
-            it.write(bytes)
-            it.fd.sync()
-        }
-        if (!tmp.renameTo(target)) throw IOException("atomic rename failed: $target")
     }
 
     private fun cliDb(): File = File(File(baseDir, "cli"), "db").resolve("db.sqlite")
@@ -207,7 +196,6 @@ class SubagentNotifs(
 
     private companion object {
         const val STATE_FILE = "subagent-notifs.json"
-        const val TMP_SUFFIX = ".tmp"
         const val DECISION = "subagent_done"
         const val DECISION_STARTED = "subagent_started"
         const val PROCESS_NAME = "subagent-notifs"

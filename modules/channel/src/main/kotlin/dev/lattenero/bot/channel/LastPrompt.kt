@@ -8,9 +8,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
+
+private val log = KotlinLogging.logger {}
 
 /**
  * The LAST PROMPT store — /retry's ammo (Python's F22, workers.py's
@@ -19,8 +22,8 @@ import java.io.IOException
  *
  * One JSON object `{sid, text, ts}` on disk (the daemon's own state dir —
  * never Python's hooks/state: the daemon never shared that file, this is
- * a NEW additive contract). The write is the house invariant: tmp +
- * fsync + rename (FileVerbositySetting's atomicWrite). The read is
+ * a NEW additive contract). The write is kap-fs's AtomicFile (pid-suffixed
+ * tmp, fsync, atomic replace). The read is
  * honest: a missing file, torn JSON or wrong shape answers null —
  * nothing invented, nothing thrown, /retry says the truthful «nada».
  */
@@ -38,19 +41,10 @@ class LastPrompt(private val file: File) {
             put("ts", JsonPrimitive(ts))
         }
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + TMP_SUFFIX)
-            FileOutputStream(tmp).use { stream ->
-                stream.write(body.toString().toByteArray())
-                stream.fd.sync()
-            }
-            if (!tmp.renameTo(file)) {
-                // cross-device or platform rename miss: the honest fallback (InboundQueue's)
-                file.writeText(body.toString())
-                tmp.delete()
-            }
+            AtomicFile.writeText(file, body.toString())
         } catch (_: IOException) {
             // best-effort: a lost save is a /retry with nothing newer, never a crash
+            log.debug { "last prompt not saved (best-effort)" }
         }
     }
 
@@ -74,8 +68,4 @@ class LastPrompt(private val file: File) {
 
     private fun JsonObject.long(key: String): Long? =
         (this[key] as? JsonPrimitive)?.longOrNull
-
-    private companion object {
-        const val TMP_SUFFIX = ".tmp"
-    }
 }

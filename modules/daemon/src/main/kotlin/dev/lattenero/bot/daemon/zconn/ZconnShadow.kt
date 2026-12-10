@@ -15,8 +15,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
 
 const val WATCHER = "zconn"
 
@@ -229,25 +229,14 @@ class ZconnShadow(
         try {
             stateDir.mkdirs()
             val bytes = jsonWriter.encodeToString(ZconnState.serializer(), state).toByteArray()
-            atomicWrite(stateFile, bytes)
+            AtomicFile.write(stateFile, bytes)
         } catch (e: IOException) {
             logger.warn(e) { "zconn state save failed — worst case a notice repeats once" }
         }
     }
 
-    /** tmp + fsync + rename — the cross-process write invariant (state/store.py), single-owner file or not. */
-    private fun atomicWrite(target: File, bytes: ByteArray) {
-        val tmp = File(target.parentFile, target.name + TMP_SUFFIX)
-        FileOutputStream(tmp).use {
-            it.write(bytes)
-            it.fd.sync()
-        }
-        if (!tmp.renameTo(target)) throw IOException("atomic rename failed: $target")
-    }
-
     private companion object {
         const val STATE_FILE = "zconn.json"
-        const val TMP_SUFFIX = ".tmp"
         const val NO_FILTER_SINCE = 0.0
     }
 }

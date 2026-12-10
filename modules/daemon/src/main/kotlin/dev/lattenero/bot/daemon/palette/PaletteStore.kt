@@ -17,8 +17,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
 
 private val logger = KotlinLogging.logger {}
 
@@ -99,13 +99,7 @@ class PaletteStore(
             putJsonArray("registered") { memory.registered.names.forEach { add(JsonPrimitive(it)) } }
         }
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + ".tmp")
-            FileOutputStream(tmp).use {
-                it.write(root.toString().toByteArray(Charsets.UTF_8))
-                it.fd.sync()
-            }
-            if (!tmp.renameTo(file)) throw IOException("atomic rename failed: $file")
+            AtomicFile.writeText(file, root.toString())
         } catch (e: IOException) {
             logger.warn { "palette store save failed: ${e.message} (the ranking degrades, never crashes)" }
         }

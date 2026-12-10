@@ -8,7 +8,11 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
+import kap.fs.AtomicFile
+
+private val log = KotlinLogging.logger {}
 
 /**
  * Python's F17 dormant queue, live mode: texts that arrived while the
@@ -69,7 +73,6 @@ internal class InboundQueue(private val file: File) {
     private fun write(items: List<Pending>) {
         try {
             file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, "${file.name}.tmp")
             val json: JsonArray = buildJsonArray {
                 items.forEach { p ->
                     add(
@@ -81,12 +84,8 @@ internal class InboundQueue(private val file: File) {
                     )
                 }
             }
-            tmp.writeText(json.toString())
-            if (!tmp.renameTo(file)) {
-                // cross-device or platform rename miss: the honest fallback
-                file.writeText(json.toString())
-                tmp.delete()
-            }
+            log.debug { "inbound queue: writing ${items.size} parked item(s)" }
+            AtomicFile.writeText(file, json.toString())
         } catch (_: java.io.IOException) {
             // best-effort like Python's queue store: a lost park is a retry, never a crash
         }

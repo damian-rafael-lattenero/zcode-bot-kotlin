@@ -12,8 +12,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
+import kap.fs.AtomicFile
 
 private val logger = KotlinLogging.logger {}
 
@@ -54,17 +54,7 @@ class FileQuestionBoardStore(private val file: File) : QuestionBoardStore {
             entries.forEach { (sid, question) -> add(question.storeEntry(sid)) }
         }
         try {
-            file.parentFile?.mkdirs()
-            val tmp = File(file.parentFile, file.name + TMP_SUFFIX)
-            FileOutputStream(tmp).use { stream ->
-                stream.write(body.toString().toByteArray())
-                stream.fd.sync()
-            }
-            if (!tmp.renameTo(file)) {
-                // cross-device or platform rename miss: the honest fallback (LastPrompt's)
-                file.writeText(body.toString())
-                tmp.delete()
-            }
+            AtomicFile.writeText(file, body.toString())
         } catch (e: IOException) {
             logger.warn(e) { "question board persist failed — the board holds in memory: ${e.message}" }
         }
@@ -72,8 +62,4 @@ class FileQuestionBoardStore(private val file: File) : QuestionBoardStore {
 
     private fun JsonObject.str(key: String): String? =
         (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
-
-    private companion object {
-        const val TMP_SUFFIX = ".tmp"
-    }
 }
