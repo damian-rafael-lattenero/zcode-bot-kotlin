@@ -1,6 +1,9 @@
 package dev.lattenero.bot.transport
 
 import kap.CircuitBreaker
+import kap.MaxFailures
+import kap.RetryAfter
+import kap.SuccessThreshold
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 import kotlin.time.Duration
@@ -64,9 +67,9 @@ class TgBreaker(
     private var openedMark: TimeMark? = null
 
     private val breaker = CircuitBreaker(
-        maxFailures = failureThreshold,
-        retryAfter = timeoutS.seconds,
-        successThreshold = successThreshold,
+        maxFailures = MaxFailures(failureThreshold),
+        retryAfter = RetryAfter(timeoutS.seconds),
+        successThreshold = SuccessThreshold(successThreshold),
         onStateChange = { _, new ->
             if (new == CircuitBreaker.State.Open) openedMark = timeSource.markNow()
         },

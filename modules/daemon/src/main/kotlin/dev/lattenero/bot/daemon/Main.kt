@@ -23,9 +23,13 @@ import dev.lattenero.bot.daemon.spectator.SpectatorOrchestrator
 import dev.lattenero.bot.daemon.zconn.WATCHER
 import dev.lattenero.bot.daemon.zconn.ZconnShadow
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
 import kap.ProcessExhaustedException
+import kap.ProcessName
 import kap.ProcessStoppedException
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.fs.Heartbeat
@@ -203,13 +207,15 @@ fun main(args: Array<String>) {
             }
         }
     }
-        .repeat(Schedule.spaced(cfg.interval))
+        .repeat(Schedule.spaced(Delay(cfg.interval)))
         .process(
-            name = WATCHER,
-            restart = RestartPolicy.exponential(base = 1.seconds),
-            heartbeatEvery = DEFAULT_HEARTBEAT_EVERY,
+            name = ProcessName(WATCHER),
+            restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
+            heartbeatEvery = HeartbeatInterval(DEFAULT_HEARTBEAT_EVERY),
             onRestart = { attempt, error, delay ->
-                logger.warn(error) { "zconn cycle failed — restart $attempt in $delay (the convergence law)" }
+                logger.warn(error) {
+                    "zconn cycle failed — restart ${attempt.value} in ${delay.value} (the convergence law)"
+                }
             },
             onHeartbeat = { touch(hbZconn) },
         )
@@ -217,13 +223,13 @@ fun main(args: Array<String>) {
     runBlocking {
         val orchestrator = SpectatorOrchestrator(cfg.baseDir, pythonState, shadowLog, clock, this, send)
         val spectator = Kap { orchestrator.scan() }
-            .repeat(Schedule.spaced(SPECTATOR_SCAN))
+            .repeat(Schedule.spaced(Delay(SPECTATOR_SCAN)))
             .process(
-                name = "spectator-orchestrator",
-                restart = RestartPolicy.exponential(base = 1.seconds),
-                heartbeatEvery = DEFAULT_HEARTBEAT_EVERY,
+                name = ProcessName("spectator-orchestrator"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
+                heartbeatEvery = HeartbeatInterval(DEFAULT_HEARTBEAT_EVERY),
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "spectator scan failed — restart $attempt in $delay" }
+                    logger.warn(error) { "spectator scan failed — restart ${attempt.value} in ${delay.value}" }
                 },
                 onHeartbeat = { touch(hbSpectator) },
             )
@@ -306,7 +312,7 @@ fun main(args: Array<String>) {
         stack.streamEffects
             .asProcess(
                 handler = stack.runStreamEffect,
-                restart = RestartPolicy.exponential(base = 1.seconds),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
                 heartbeatEvery = DEFAULT_HEARTBEAT_EVERY,
                 onHeartbeat = { touch(File(stateDir, HB_EFFECTS)) },
             )
@@ -346,12 +352,12 @@ fun main(args: Array<String>) {
         // BOTH lanes' piles flush on their own pace — 1 msg/s, stopped at a
         // window — so a parked message is a DELAY, never a loss
         val outboxDrain = Kap { lanes.flush() }
-            .repeat(Schedule.spaced(OUTBOX_DRAIN_EVERY))
+            .repeat(Schedule.spaced(Delay(OUTBOX_DRAIN_EVERY)))
             .process(
-                name = "outbox-drain",
-                restart = RestartPolicy.exponential(base = 1.seconds),
+                name = ProcessName("outbox-drain"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "outbox drain failed — restart $attempt in $delay" }
+                    logger.warn(error) { "outbox drain failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
             .startIn(this)

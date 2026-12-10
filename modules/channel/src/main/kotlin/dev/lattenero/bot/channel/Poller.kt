@@ -7,8 +7,13 @@ import dev.lattenero.bot.transport.TgHttpException
 import dev.lattenero.bot.transport.TgOffset
 import dev.lattenero.bot.transport.TgBreaker
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
+import kap.MaxDelay
 import kap.Process
+import kap.ProcessName
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.process
@@ -420,14 +425,14 @@ class Poller(
         onHeartbeat: () -> Unit = {},
     ): Process<PollOutcome> =
         Kap { cycle(config()) }
-            .repeat(Schedule.spaced(1.seconds))
+            .repeat(Schedule.spaced(Delay(1.seconds)))
             .process(
-                name = "poller",
-                restart = RestartPolicy.exponential(base = 1.seconds, max = 15.seconds),
-                heartbeatEvery = heartbeatEvery,
+                name = ProcessName("poller"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds), max = MaxDelay(15.seconds)),
+                heartbeatEvery = HeartbeatInterval(heartbeatEvery),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "poller cycle failed — restart $attempt in $delay" }
+                    logger.warn(error) { "poller cycle failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
 

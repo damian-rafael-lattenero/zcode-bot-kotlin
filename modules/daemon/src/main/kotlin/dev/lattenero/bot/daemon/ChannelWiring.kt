@@ -67,8 +67,11 @@ import dev.lattenero.bot.daemon.history.SEQUENCE_LINE_DIFFER
 import dev.lattenero.bot.daemon.history.TasksHistoryIo
 import dev.lattenero.bot.daemon.effects.StreamEffect
 import kap.Backpressure
+import kap.ItemBudget
 import kap.KapProcess
 import kap.MailboxEvent
+import kap.MailboxName
+import kap.SlotCount
 import dev.lattenero.bot.daemon.metrics.AttachClock
 import dev.lattenero.bot.daemon.metrics.HandlerVerb
 import dev.lattenero.bot.daemon.metrics.Metrics
@@ -655,9 +658,9 @@ internal fun wireChannel(
     // trySend law — DropLatest keeps the buffered effects and drops the
     // INCOMING one on overflow, counted; 45 s per item; failures isolated.
     val streamEffects = KapProcess<StreamEffect>(
-        name = "stream-effects",
-        backpressure = Backpressure.DropLatest(STREAM_EFFECT_SLOTS),
-        itemBudget = STREAM_EFFECT_BUDGET,
+        name = MailboxName("stream-effects"),
+        backpressure = Backpressure.DropLatest(SlotCount(STREAM_EFFECT_SLOTS)),
+        itemBudget = ItemBudget(STREAM_EFFECT_BUDGET),
         observe = ::logStreamEffectEvent,
     )
     // M3: the OPEN dispatch lanes → their child agentIds (toolCallId keyed),

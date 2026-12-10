@@ -4,8 +4,10 @@ package dev.lattenero.bot.channel
 
 import dev.lattenero.bot.contracts.PyText
 import kap.Backpressure
+import kap.BufferCapacity
 import kap.Kap
 import kap.KapStream
+import kap.SlotCount
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.JsonObject
@@ -543,7 +545,7 @@ fun mapKapOf(frames: Flow<StampedFrame>): KapStream<RenderEvent> =
 
 /** The spine's first named stage: the classified stream with slack, exact. */
 internal fun KapStream<RenderEvent>.withStageSlack(slots: Int = SPINE_SLOTS): KapStream<RenderEvent> =
-    withBackpressure(Backpressure.Buffer(slots))
+    withBackpressure(Backpressure.Buffer(BufferCapacity.slots(slots)))
 
 /** The spine's default slack — bursts ride, the exact law never bends. */
 internal const val SPINE_SLOTS = 64
@@ -616,7 +618,7 @@ fun spineOf(
         .withStageSlack() // THE EXACT LANE — tool lines, seals, pills: nothing drops
     val ticks = KapStream.from(ticker)
         .mapKap { ms -> Kap { RenderEvent.Tick(ms) } }
-        .dropOldest(1) // THE STALENESS TICKER — the freshest tick is the only one
+        .dropOldest(SlotCount(1)) // THE STALENESS TICKER — the freshest tick is the only one
     return KapStream.merge(thoughts, exact, ticks)
         // the scan's seed (the unborn state) is the ACCUMULATOR, never an
         // event's state: the stage emits one state per event — the

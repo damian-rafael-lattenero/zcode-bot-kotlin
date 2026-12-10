@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import kap.KapStream
+import kap.SlotCount
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
@@ -635,7 +636,7 @@ class RenderFoldTest {
     @Test
     fun theTickerDropsTheOldestOnlyTheFreshestSurvives() = runTest {
         val ticks = listOf(1L, 2L, 3L)
-        val taken = KapStream.from(flowOf(*ticks.toTypedArray())).dropOldest(1).asFlow().toList()
+        val taken = KapStream.from(flowOf(*ticks.toTypedArray())).dropOldest(SlotCount(1)).asFlow().toList()
         assertTrue(taken.size < ticks.size, "an old tick is worthless — the backlog drops it")
         assertEquals(3L, taken.last(), "the freshest tick is the only one that never drops")
     }

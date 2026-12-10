@@ -1,7 +1,12 @@
 package dev.lattenero.bot.daemon
 
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
+import kap.MaxRestarts
+import kap.ProcessName
 import kap.ProcessStoppedException
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.process
@@ -29,11 +34,11 @@ class ProcessWiringTest {
         val passes = AtomicInteger()
         val beats = AtomicInteger()
         val zconn = Kap { passes.incrementAndGet() }
-            .repeat(Schedule.spaced(1.seconds))
+            .repeat(Schedule.spaced(Delay(1.seconds)))
             .process(
-                name = "wiring",
-                restart = RestartPolicy.constant(50.milliseconds, 3),
-                heartbeatEvery = 250.milliseconds,
+                name = ProcessName("wiring"),
+                restart = RestartPolicy.constant(RestartDelay(50.milliseconds), MaxRestarts(3)),
+                heartbeatEvery = HeartbeatInterval(250.milliseconds),
                 onHeartbeat = { beats.incrementAndGet() },
             )
         val handle = zconn.startIn(backgroundScope)
@@ -55,13 +60,16 @@ class ProcessWiringTest {
     fun aFailingCycleRestartsUnderThePolicyAndThenConverges() = runTest {
         val calls = AtomicInteger()
         val zconn = Kap { if (calls.incrementAndGet() <= 2) error("boom") else "ok" }
-            .repeat(Schedule.spaced(1.seconds))
-            .process(name = "wiring-restart", restart = RestartPolicy.constant(50.milliseconds, 5))
+            .repeat(Schedule.spaced(Delay(1.seconds)))
+            .process(
+                name = ProcessName("wiring-restart"),
+                restart = RestartPolicy.constant(RestartDelay(50.milliseconds), MaxRestarts(5)),
+            )
         val handle = zconn.startIn(backgroundScope)
 
         advanceTimeBy(1.seconds)
         assertEquals(3, calls.get(), "two failures restarted, the third ran")
-        assertEquals(2, handle.restarts.value)
+        assertEquals(2, handle.restarts.value.value)
 
         handle.stop()
     }

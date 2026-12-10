@@ -5,8 +5,12 @@ import dev.lattenero.bot.daemon.db.typed
 import dev.lattenero.bot.daemon.send.SendLeg
 import dev.lattenero.bot.daemon.shadow.TimeIso
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
 import kap.Process
+import kap.ProcessName
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.process
@@ -190,14 +194,14 @@ class SubagentNotifs(
      */
     fun asProcess(every: Duration, onHeartbeat: () -> Unit = {}): Process<Unit> =
         Kap { speak(pass()) }
-            .repeat(Schedule.spaced(every))
+            .repeat(Schedule.spaced(Delay(every)))
             .process(
-                name = PROCESS_NAME,
-                restart = RestartPolicy.exponential(base = 1.seconds),
-                heartbeatEvery = HEARTBEAT_EVERY,
+                name = ProcessName(PROCESS_NAME),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
+                heartbeatEvery = HeartbeatInterval(HEARTBEAT_EVERY),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "subagent-notifs pass failed — restart $attempt in $delay" }
+                    logger.warn(error) { "subagent-notifs pass failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
 

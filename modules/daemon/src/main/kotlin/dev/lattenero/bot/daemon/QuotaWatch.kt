@@ -3,8 +3,12 @@ package dev.lattenero.bot.daemon
 import dev.lattenero.bot.channel.QuotaAlertState
 import dev.lattenero.bot.channel.QuotaAlerts
 import dev.lattenero.bot.channel.QuotaSnapshot
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
 import kap.Process
+import kap.ProcessName
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.evalGraph
@@ -69,14 +73,19 @@ class QuotaWatch(
     /** One pass per tick, restarts under the convergence law (the GlobalNotices shape). */
     fun asProcess(onHeartbeat: () -> Unit = {}): Process<Unit> =
         Kap { speak(pass()) }
-            .repeat(Schedule.spaced<Unit>(every))
+            .repeat(Schedule.spaced<Unit>(Delay(every)))
             .process(
-                name = PROCESS_NAME,
-                restart = RestartPolicy.exponential(base = 1.seconds),
-                heartbeatEvery = HEARTBEAT_EVERY,
+                name = ProcessName(PROCESS_NAME),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds)),
+                heartbeatEvery = HeartbeatInterval(HEARTBEAT_EVERY),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, wait ->
-                    log.warn("quota watch failed — restart {} in {}: {}", attempt, wait, error.message)
+                    log.warn(
+                        "quota watch failed — restart {} in {}: {}",
+                        attempt.value,
+                        wait.value,
+                        error.message,
+                    )
                 },
             )
 

@@ -1,9 +1,16 @@
 package dev.lattenero.bot.channel
 
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.BackoffFactor
 import kap.Behavior
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
+import kap.MaxDelay
+import kap.MaxRestarts
 import kap.Process
+import kap.ProcessName
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.evalGraph
@@ -192,7 +199,11 @@ class ChannelClient(
     ): Process<Unit> =
         Kap { session() }
             .retry(
-                Schedule.exponential<Throwable>(base = 1.seconds, factor = 2.0, max = 30.seconds)
+                Schedule.exponential<Throwable>(
+                    base = Delay(1.seconds),
+                    factor = BackoffFactor(2.0),
+                    max = MaxDelay(30.seconds),
+                )
                     .and(Schedule.whileInput { it is ChannelDown }),
                 onRetry = { attempt, error, delay ->
                     logger.warn {
@@ -201,26 +212,32 @@ class ChannelClient(
                     }
                 },
             )
-            .repeat(Schedule.spaced(1.seconds))
+            .repeat(Schedule.spaced(Delay(1.seconds)))
             .process(
-                name = "channel",
-                restart = RestartPolicy.exponential(base = 1.seconds, max = 15.seconds, maxRestarts = 12),
-                heartbeatEvery = heartbeatEvery,
+                name = ProcessName("channel"),
+                restart = RestartPolicy.exponential(
+                    base = RestartDelay(1.seconds),
+                    max = MaxDelay(15.seconds),
+                    maxRestarts = CHANNEL_MAX_RESTARTS,
+                ),
+                heartbeatEvery = HeartbeatInterval(heartbeatEvery),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "channel session BUG — restart $attempt in $delay (convergence law)" }
+                    logger.warn(error) {
+                        "channel session BUG — restart ${attempt.value} in ${delay.value} (convergence law)"
+                    }
                 },
             )
 
     /** The keepalive Process: ping → pong {at}; a missing pong kills the socket. */
     fun pingProcess(every: Duration = 30.seconds): Process<Unit> =
         Kap { pingOnce() }
-            .repeat(Schedule.spaced(every))
+            .repeat(Schedule.spaced(Delay(every)))
             .process(
-                name = "channel-ping",
-                restart = RestartPolicy.exponential(base = 1.seconds, max = 15.seconds),
+                name = ProcessName("channel-ping"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds), max = MaxDelay(15.seconds)),
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "channel ping failed — restart $attempt in $delay" }
+                    logger.warn(error) { "channel ping failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
 
@@ -652,6 +669,9 @@ class ChannelClient(
         val HANDSHAKE_TIMEOUT = 10.seconds
         val ACK_TIMEOUT = 15.seconds
         val PONG_TIMEOUT = 10.seconds
+
+        /** The channel session's restart cap: a bug beyond this is real and must surface. */
+        val CHANNEL_MAX_RESTARTS = MaxRestarts(12)
 
         /** The bind command's answer budget: commands answer fast (prompts may not). */
         val INBOUND_ANSWER_TIMEOUT = 8.seconds

@@ -1,5 +1,6 @@
 package dev.lattenero.bot.recorder
 
+import kap.Delay
 import kap.Kap
 import kap.Schedule
 import kap.evalGraph
@@ -44,7 +45,7 @@ fun main(args: Array<String>) {
             println("recorded $lines lines -> ${cfg.outDir}")
         }
         val loop =
-            if (cfg.intervalSeconds > 0) pass.repeat(Schedule.spaced(cfg.intervalSeconds.seconds)) else pass
+            if (cfg.intervalSeconds > 0) pass.repeat(Schedule.spaced(Delay(cfg.intervalSeconds.seconds))) else pass
         loop.evalGraph()
         // a failed pass propagates out of the loop: stderr + exit 1, launchd's log
     }

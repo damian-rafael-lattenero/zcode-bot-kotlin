@@ -5,8 +5,13 @@ import dev.lattenero.bot.transport.CH_REPLY
 import dev.lattenero.bot.transport.TgConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
 import kap.Behavior
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
+import kap.MaxDelay
 import kap.Process
+import kap.ProcessName
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.Signal
@@ -66,7 +71,7 @@ class LiveHub(
 
     /** The publisher's beat: a nudge, or [every] of silence — whichever comes first. */
     suspend fun awaitBeat(every: Duration) {
-        beat.awaitOr(Schedule.spaced(every))
+        beat.awaitOr(Schedule.spaced(Delay(every)))
     }
 
     /** THE SCAN'S ACCUMULATOR — the fold's state, held. Written ONLY by [fold]. */
@@ -1373,12 +1378,12 @@ class LivePublisher(
         }
             .repeat(Schedule.immediate())
             .process(
-                name = "live-view",
-                restart = RestartPolicy.exponential(base = 1.seconds, max = 15.seconds),
-                heartbeatEvery = 30.seconds,
+                name = ProcessName("live-view"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds), max = MaxDelay(15.seconds)),
+                heartbeatEvery = HeartbeatInterval(30.seconds),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "live view tick failed — restart $attempt in $delay" }
+                    logger.warn(error) { "live view tick failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
 
@@ -1389,14 +1394,14 @@ class LivePublisher(
      */
     fun pingProcess(onHeartbeat: () -> Unit = {}): Process<Unit> =
         Kap { pingTick() }
-            .repeat(Schedule.spaced(PING_CADENCE))
+            .repeat(Schedule.spaced(Delay(PING_CADENCE)))
             .process(
-                name = "live-view-pings",
-                restart = RestartPolicy.exponential(base = 1.seconds, max = 15.seconds),
-                heartbeatEvery = 30.seconds,
+                name = ProcessName("live-view-pings"),
+                restart = RestartPolicy.exponential(base = RestartDelay(1.seconds), max = MaxDelay(15.seconds)),
+                heartbeatEvery = HeartbeatInterval(30.seconds),
                 onHeartbeat = onHeartbeat,
                 onRestart = { attempt, error, delay ->
-                    logger.warn(error) { "live view ping failed — restart $attempt in $delay" }
+                    logger.warn(error) { "live view ping failed — restart ${attempt.value} in ${delay.value}" }
                 },
             )
 

@@ -3,8 +3,10 @@ package dev.lattenero.bot.transport
 import dev.lattenero.bot.contracts.OutboxItem
 import dev.lattenero.bot.contracts.PyText
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Delay
 import kap.Kap
 import kap.Schedule
+import kap.TimeBudget
 import kap.evalGraph
 import kap.fs.AtomicFile
 import kap.retry
@@ -174,7 +176,7 @@ class Outbox(
      */
     private fun flockPolicy(): Schedule<Throwable> =
         Schedule.doWhile<Throwable> { it is FlockBusy } and
-            Schedule.spaced<Throwable>(POLL).withMaxDuration(FLOCK_TIMEOUT, timeSource)
+            Schedule.spaced<Throwable>(Delay(POLL)).withMaxDuration(TimeBudget(FLOCK_TIMEOUT), timeSource)
 
     private fun read(): JsonElement? = try {
         Json.parseToJsonElement(path.readText())

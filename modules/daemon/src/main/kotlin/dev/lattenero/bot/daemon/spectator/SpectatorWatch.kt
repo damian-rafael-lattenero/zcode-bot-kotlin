@@ -7,8 +7,14 @@ import dev.lattenero.bot.daemon.send.SendLegs
 import dev.lattenero.bot.daemon.shadow.ShadowLog
 import dev.lattenero.bot.daemon.shadow.TimeIso
 import io.github.oshai.kotlinlogging.KotlinLogging
+import kap.Delay
+import kap.HeartbeatInterval
 import kap.Kap
+import kap.MaxRestarts
 import kap.ProcessHandle
+import kap.ProcessName
+import kap.RepeatCount
+import kap.RestartDelay
 import kap.RestartPolicy
 import kap.Schedule
 import kap.evalGraph
@@ -87,8 +93,8 @@ internal class SpectatorTurn(
             // the count is the `now() < deadline` check made denotational;
             // times(n-1) because repeat runs the body once BEFORE deciding)
             Schedule.doUntil<Tick> { it != Tick.Keep } and
-                Schedule.spaced<Tick>(POLL) and
-                Schedule.times<Tick>(CAP_TICKS - 1),
+                Schedule.spaced<Tick>(Delay(POLL)) and
+                Schedule.times<Tick>(RepeatCount(CAP_TICKS - 1)),
         ).evalGraph()
         logger.info { "spectator: turn over (steps=${state.step}) sid=...${sid.takeLast(SID_TAIL)}" }
     }
@@ -162,9 +168,9 @@ internal class SpectatorOrchestrator(
             val turn = SpectatorTurn(baseDir, stateDir, shadowLog, send.firehose, now)
             val handle = Kap { turn.run(sid) }
                 .process(
-                    name = "spectator-$safe",
-                    restart = RestartPolicy.constant(1.seconds, maxRestarts = 1),
-                    heartbeatEvery = Duration.ZERO,
+                    name = ProcessName("spectator-$safe"),
+                    restart = RestartPolicy.constant(RestartDelay(1.seconds), maxRestarts = MaxRestarts(1)),
+                    heartbeatEvery = HeartbeatInterval(Duration.ZERO),
                 )
                 .startIn(turnScope)
             turns[safe] = handle

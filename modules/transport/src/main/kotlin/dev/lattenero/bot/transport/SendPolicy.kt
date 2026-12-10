@@ -1,5 +1,7 @@
 package dev.lattenero.bot.transport
 
+import kap.AttemptIndex
+import kap.Delay
 import kap.Schedule
 import kotlin.time.Duration.Companion.seconds
 
@@ -27,7 +29,8 @@ object SendPolicy {
         shouldRetry: (Throwable) -> Boolean = ::tgRetryable,
         retryAfterOf: (Throwable) -> Int? = ::retryAfterOf,
         retryAfterCapS: Double = DEFAULT_RETRY_AFTER_CAP_S,
-    ): Schedule<Throwable> = Schedule { attempt, error ->
+    ): Schedule<Throwable> = Schedule { attemptIndex: AttemptIndex, error ->
+        val attempt = attemptIndex.value
         when {
             attempt + 1 >= BACKOFFS_S.size -> Schedule.Decision.Done
             !shouldRetry(error) -> Schedule.Decision.Done
@@ -38,7 +41,7 @@ object SendPolicy {
                 } else {
                     BACKOFFS_S[attempt + 1]
                 }
-                Schedule.Decision.Continue(delayS.seconds)
+                Schedule.Decision.Continue(Delay(delayS.seconds))
             }
         }
     }
