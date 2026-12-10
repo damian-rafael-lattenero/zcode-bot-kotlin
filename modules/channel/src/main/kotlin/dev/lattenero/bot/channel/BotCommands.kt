@@ -75,7 +75,7 @@ internal fun dispatchLanes(turn: TurnLive?): List<ToolLive> =
 private val DESTRUCTIVE_TAP_PREFIXES = listOf("intr:", "odp:", "sst:", "nuc:", "stop:", "gfy:")
 
 /** The slash vocabulary the callback fallback can spell (the taps' typed names). */
-private val DESTRUCTIVE_COMMANDS = setOf("nuclear", "nuke", "stop", "restart")
+private val DESTRUCTIVE_COMMANDS = setOf("nuclear", "nuke", "stop", "fleet_restart_zcode")
 
 internal fun isDestructiveTap(data: String): Boolean = when {
     DESTRUCTIVE_TAP_PREFIXES.any(data::startsWith) -> true
@@ -215,13 +215,6 @@ class BotCommands(
      * return is the log's paper trail).
      */
     private val daemonReset: suspend () -> String,
-    /**
-     * /restart's daemon half — THE APP ALONE (the owner's 10/12): the
-     * daemon walks the macOS ladder (osascript quit, or the forced
-     * bootout→kill→reopen) and answers the report the phone reads. Null =
-     * unwired: the command says so and touches nothing.
-     */
-    private val appRestart: (suspend (RestartMode) -> String)? = null,
     private val clock: () -> Long = System::currentTimeMillis,
     /** Python's ctx_tasks source (tasks-index + cli db, read-only) — the history /tasks lists. */
     private val history: TasksHistory = noHistory,
@@ -367,7 +360,6 @@ class BotCommands(
             "status" -> status()
             "stop" -> stop(rest)
             "nuclear", "nuke" -> nuclear(rest)
-            "restart" -> restart(rest)
             "quota" -> quota()
             "usage" -> usage()
             "ctx" -> ctxList()
@@ -3184,28 +3176,6 @@ class BotCommands(
     }
 
     /**
-     * /restart — THE APP ALONE (the owner's 10/12: a bot command to restart
-     * ZCode from the Mac, with --force). Bare = the polite osascript quit
-     * (this app's quit usually only closes its window, so surviving is the
-     * honest answer, never a fake success); `--force` = the daemon's hard
-     * half: launchd bootout, TERM→KILL survivors, the anti-resurrection
-     * watch, then `open -a ZCode`. The channel never kills its host (the
-     * 13/10 golden rule) — the daemon performs it, exactly like /nuclear's
-     * ladder; the reply is the daemon's own evidence.
-     */
-    @Suppress("ReturnCount") // one exit per shape: bad argument, unwired, the report
-    private suspend fun restart(rest: String): BotReply {
-        val mode = restartModeOf(rest) ?: return BotReply(
-            "🤷 «${PyText.esc(rest.trim())}» is not a restart mode — " +
-                "/restart (polite quit) or /restart --force (kill and reopen).",
-        )
-        val wired = appRestart
-            ?: return BotReply("⚠️ /restart is not wired in this daemon — nothing was touched.")
-        logger.info { "restart: mode=${mode.name} — the daemon walks the app ladder" }
-        return BotReply(wired(mode))
-    }
-
-    /**
      * /quota — the ladder, CHANNEL FIRST (the owner's 2/11: «me aparece la
      * quota de z.ai no la de start plan» — the bot-provider.json key answers
      * the OLD coding plan's pools while the conversation actually consumes
@@ -4218,7 +4188,10 @@ class BotCommands(
             MenuCommand("steer", "steers the RUNNING turn — the text enters the live turn"),
             MenuCommand("stop", "stops the active task's turn"),
             MenuCommand("nuclear", "emergency: stops EVERYTHING and resets the bot"),
-            MenuCommand("restart", "restarts the ZCode app on the Mac · «--force» = kill and reopen"),
+            MenuCommand(
+                "fleet_restart_zcode",
+                "hard-restarts ZCode: kills EVERY ZCode process, then reopens it (a Ghostty tab does it)",
+            ),
             MenuCommand("quota", "the active plan's limits — z.ai pools or OpenCode Go windows"),
             MenuCommand("usage", "token usage of the active conversation — real, cumulative"),
             MenuCommand("ctx", "context % per conversation — the real meter list"),

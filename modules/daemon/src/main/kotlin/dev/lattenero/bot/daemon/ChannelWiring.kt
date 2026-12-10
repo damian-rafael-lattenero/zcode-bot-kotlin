@@ -85,7 +85,6 @@ import dev.lattenero.bot.daemon.notifications.NotificationsWire
 import dev.lattenero.bot.daemon.notifications.SubagentNotifs
 import dev.lattenero.bot.daemon.palette.PaletteStore
 import dev.lattenero.bot.daemon.notifications.WatchOps
-import dev.lattenero.bot.daemon.nuclear.AppRestartLadder
 import dev.lattenero.bot.daemon.nuclear.MacProcessEdge
 import dev.lattenero.bot.daemon.nuclear.NuclearLadder
 import dev.lattenero.bot.daemon.queue.InboundQueue
@@ -1860,14 +1859,6 @@ private fun buildPoller(
                 ladder.run().summary()
             }
         },
-        appRestart = { mode ->
-            // /restart — THE APP ALONE (the owner's 10/12): the daemon's
-            // ladder walks the measured macOS rungs (polite osascript quit,
-            // or bootout→kill→reopen with --force). The 13/10 golden rule
-            // stands: the channel never kills its host — this speaks macOS
-            // from the daemon, exactly like the nuclear ladder.
-            AppRestartLadder(edge = MacProcessEdge()).run(mode).summary()
-        },
         // Python's ctx_tasks + model_selection — the same two sqlite files the spectator reads
         history = history,
         defaultWorkspacePath = File(File(cfg.baseDir, "workspace"), "default").absolutePath,
@@ -2302,8 +2293,34 @@ private suspend fun fleetDispatch(
         deploy.onText(leg, fromId)
         return
     }
+    if (FleetCommands.isRestartZcode(text) && FleetCommands.isRestartLive(text)) {
+        restartZcodeNow(fromId, owner, logsDir, speak)
+        return
+    }
     val reply = fleetNow(text, fromId, owner, logsDir)
     answerFleet(reply, richSpeak, speak)
+}
+
+/**
+ * `/fleet_restart_zcode` — the owner gate, then the Ghostty tab outside
+ * ZCode (the verb SIGKILLs the app; the generic runner would die with it).
+ * The tab's own receipt is the reply.
+ */
+private suspend fun restartZcodeNow(
+    fromId: Long?,
+    owner: Long?,
+    logsDir: File,
+    speak: suspend (String, Boolean, JsonObject?) -> Long?,
+) {
+    val refusal = FleetCommands.gate(fromId, owner)
+    if (refusal != null) {
+        speak(refusal, false, null)
+        return
+    }
+    val logPath = logsDir.resolve(FleetCommands.logFileFor(VERB))
+    logger.info { "fleet $VERB: the owner gate passed — arming the Ghostty tab (log: $logPath)" }
+    val spawn = RestartSpawn(logFile = logPath)
+    speak(spawn.restart(), false, null)
 }
 
 /** Rich when the answer is table-shaped, the HTML `<pre>` when it is not (or when rich is refused). */

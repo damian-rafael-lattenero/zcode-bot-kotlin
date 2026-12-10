@@ -85,6 +85,14 @@ class NuclearLadderTest {
         assertEquals(listOf(76826L), appPidsOf(ps)) // comm EXACTLY ZCode
     }
 
+    /** /fleet_restart_zcode's receipt: only a pid that was NOT there before counts as a restart. */
+    @Test
+    fun theFreshAppPidIsTheOneThatWasNotThereBefore() {
+        assertEquals(2L, freshAppPidOf(listOf(1L), listOf(1L to "ZCode", 2L to "ZCode")))
+        assertEquals(null, freshAppPidOf(listOf(1L, 2L), listOf(1L to "ZCode", 2L to "ZCode")))
+        assertEquals(3L, freshAppPidOf(emptyList(), listOf(3L to "ZCode")))
+    }
+
     @Test
     fun killRungsEscalateTermThenKillAndStopWhenEmpty() {
         assertEquals("TERM", nextKillRung(listOf(1L), alreadyTermed = false))

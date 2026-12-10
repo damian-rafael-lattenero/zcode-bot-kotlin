@@ -113,6 +113,24 @@ internal object FleetCommands {
         else -> null
     }
 
+    /**
+     * The hard restart rides its OWN throat, like the deploy legs: the verb
+     * KILLS the app, so it never runs in the generic script runner — the
+     * wiring arms a Ghostty tab outside ZCode instead.
+     */
+    internal fun isRestartZcode(text: String): Boolean = callOf(text).verb == "restart-zcode"
+
+    /**
+     * Only the BARE form (or the legacy `--force`) is the live tab. Any other
+     * argument — `--dry-run` first — rides the generic runner, where the
+     * hub's own parser makes it read-only or refuses it: a phone typo never
+     * kills the app.
+     */
+    internal fun isRestartLive(text: String): Boolean {
+        val argv = callOf(text).argv
+        return argv.isEmpty() || argv == listOf("--force")
+    }
+
     /** The discovery argv — `fleet list --json`. */
     internal fun discoveryArgv(): List<String> = listOf("list", "--json")
 

@@ -136,6 +136,10 @@ fun appPidsOf(ps: List<Pair<Long, String>>): List<Long> = ps
     .filter { (_, comm) -> comm == APP_COMM }
     .map { (pid, _) -> pid }
 
+/** Pure: the app pid that was NOT there before the reopen — the fresh process is the receipt. */
+fun freshAppPidOf(before: List<Long>, ps: List<Pair<Long, String>>): Long? =
+    appPidsOf(ps).firstOrNull { it !in before }
+
 /** Pure: the kill ladder's next rung — SIGTERM first, SIGKILL for the survivors. */
 fun nextKillRung(survivors: List<Long>, alreadyTermed: Boolean): String? = when {
     survivors.isEmpty() -> null

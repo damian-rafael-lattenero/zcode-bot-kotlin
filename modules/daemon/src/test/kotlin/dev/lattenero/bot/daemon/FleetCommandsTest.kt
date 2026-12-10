@@ -2,6 +2,7 @@ package dev.lattenero.bot.daemon
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -129,6 +130,28 @@ class FleetCommandsTest {
         // launchd deploy lane — its own hub script owns the kill
         assertNull(FleetCommands.deployTarget("/fleet_deploy_stop"))
         assertNull(FleetCommands.deployTarget("/fleet deploy-stop"))
+    }
+
+    /** The owner's 10/12: the hard restart has its OWN throat (a Ghostty tab), never the runner. */
+    @Test
+    fun theRestartVerbRoutesToItsTabThroatInBothForms() {
+        assertTrue(FleetCommands.isRestartZcode("/fleet_restart_zcode"))
+        assertTrue(FleetCommands.isRestartZcode("/fleet restart-zcode"))
+        assertTrue(FleetCommands.isRestartZcode("/fleet restart-zcode --dry-run"))
+        assertFalse(FleetCommands.isRestartZcode("/fleet_restart"))
+        assertFalse(FleetCommands.isRestartZcode("/fleet restart"))
+        assertFalse(FleetCommands.isRestartZcode("/fleet deploy-fork"))
+        assertNull(FleetCommands.deployTarget("/fleet_restart_zcode"), "the restart is not a deploy leg")
+    }
+
+    /** Only the bare form kills; `--dry-run` (and any typo) rides the read-only runner. */
+    @Test
+    fun onlyTheBareRestartIsTheLiveTab() {
+        assertTrue(FleetCommands.isRestartLive("/fleet_restart_zcode"))
+        assertTrue(FleetCommands.isRestartLive("/fleet restart-zcode"))
+        assertTrue(FleetCommands.isRestartLive("/fleet_restart_zcode --force"), "the old spelling still restarts")
+        assertFalse(FleetCommands.isRestartLive("/fleet_restart_zcode --dry-run"), "the read-only leg never kills")
+        assertFalse(FleetCommands.isRestartLive("/fleet_restart_zcode suave"), "a stray word touches nothing")
     }
 
     // ---- the discovery parse -------------------------------------------------
