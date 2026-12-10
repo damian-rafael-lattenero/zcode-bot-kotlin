@@ -149,7 +149,7 @@ class FleetCommandsTest {
     fun onlyTheBareRestartIsTheLiveTab() {
         assertTrue(FleetCommands.isRestartLive("/fleet_restart_zcode"))
         assertTrue(FleetCommands.isRestartLive("/fleet restart-zcode"))
-        assertTrue(FleetCommands.isRestartLive("/fleet_restart_zcode --force"), "the old spelling still restarts")
+        assertFalse(FleetCommands.isRestartLive("/fleet_restart_zcode --force"), "--force retired: hard is the default")
         assertFalse(FleetCommands.isRestartLive("/fleet_restart_zcode --dry-run"), "the read-only leg never kills")
         assertFalse(FleetCommands.isRestartLive("/fleet_restart_zcode suave"), "a stray word touches nothing")
     }

@@ -75,6 +75,7 @@ internal class RestartSpawn(
      * and the poll cap end the wait honestly. Never runs when the script
      * itself failed (a resurrection would read as a restart).
      */
+    @Suppress("ReturnCount") // one verdict per early exit: the fresh pid, the deadline, the poll cap
     private suspend fun awaitFreshPid(before: List<Long>): Long? {
         val deadline = clock() + OPEN_TIMEOUT.inWholeMilliseconds
         repeat(OPEN_POLLS) {
@@ -149,7 +150,7 @@ internal fun fallbackReply(tabOut: String, direct: NuScriptRunner.Run, receipt: 
 
 /** One run's verdict word (the script's exit code is the truth, never its header). */
 private fun verdictOf(run: NuScriptRunner.Run): String = when (run) {
-    is NuScriptRunner.Run.Ran -> if (run.exit == 0) "done in ${run.tookMs / 1000}s" else "exited ${run.exit}"
+    is NuScriptRunner.Run.Ran -> if (run.exit == 0) "done in ${run.tookMs / MS_PER_SECOND}s" else "exited ${run.exit}"
     NuScriptRunner.Run.TimedOut -> "did not finish within $AWAIT_CAP"
     is NuScriptRunner.Run.Errored -> "could not spawn: ${run.reason}"
 }
@@ -162,3 +163,6 @@ private fun block(words: String): String {
 
 /** The launcher's failure words keep the reply readable (the whole line lives in the log). */
 private const val WHY_CAP = 200
+
+/** The runner's tookMs is milliseconds. */
+private const val MS_PER_SECOND = 1_000
