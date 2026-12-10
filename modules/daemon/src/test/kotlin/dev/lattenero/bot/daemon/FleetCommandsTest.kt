@@ -57,6 +57,17 @@ class FleetCommandsTest {
         assertTrue(!FleetCommands.isFleet("/ram_clean"))
     }
 
+    // ---- /fleet_deploy_n: the picker's own throat ----------------------------
+
+    @Test
+    fun thePickerVerbIsRecognizedInBothForms() {
+        assertTrue(FleetCommands.isDeployPicks("/fleet_deploy_n"))
+        assertTrue(FleetCommands.isDeployPicks("/fleet deploy-n"))
+        assertTrue(!FleetCommands.isDeployPicks("/fleet_deploy_bot"))
+        assertTrue(!FleetCommands.isDeployPicks("/fleet deploy-all"))
+        assertTrue(!FleetCommands.isDeployPicks("/fleet_list"))
+    }
+
     // ---- the phone dialect (the bare-form defaults, the owner's 24/11) --------
 
     @Test

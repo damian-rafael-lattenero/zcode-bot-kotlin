@@ -3,6 +3,7 @@ package dev.lattenero.bot.daemon
 import dev.lattenero.bot.channel.DeployCommand
 import dev.lattenero.bot.channel.DeployCommand.Target
 import dev.lattenero.bot.channel.DeployCommand.Verdict
+import dev.lattenero.bot.channel.DeployPicks
 import dev.lattenero.bot.channel.Keyboards
 import dev.lattenero.bot.channel.Tables
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -10,6 +11,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 
 private val logger = KotlinLogging.logger {}
+
+/** No card id: the callback shape carried no `message` (an in-place menu births a fresh card). */
+private const val NO_CARD = 0L
 
 /**
  * B6 — /deploy's wiring half: [DeployCommand]'s verdicts rendered into the
@@ -50,6 +54,7 @@ private val logger = KotlinLogging.logger {}
  * touch this daemon; ALL is fork FIRST, because a sibling job survives the
  * bootout (the spawn order is the survival law, not a style choice).
  */
+@Suppress("TooManyFunctions") // one family's surface: the /deploy card, its door and the /fleet_deploy_n picker
 class DeployFlow(
     private val machine: DeployCommand,
     private val say: suspend (String, Boolean, JsonObject?) -> Long?,
@@ -206,6 +211,103 @@ class DeployFlow(
             logger.error(e) { "deploy($target): the spawn FAILED — this daemon stays up, the shot stays free" }
             say(SPAWN_FAILED + (e.message ?: e::class.simpleName.orEmpty()), true, null)
         }
+    }
+
+    // ── /fleet_deploy_n: THE PICKER (10/12) ────────────────────────────────
+    //
+    // The phone twin of the terminal's deploy-n: one card, one toggle per
+    // app, one door. The card carries its own state TWICE — the 4-bit mask
+    // rides every button, the message id rides every tap — so the daemon
+    // keeps NOTHING between taps. The launch reuses THIS door: owner gate,
+    // per-target in-flight probe, the announce-as-receipt, the sibling
+    // launchd jobs; the legs fire in catalog order (fork first, the daemon
+    // last — the survival law).
+
+    /** /fleet_deploy_n — a fresh picker card, nothing picked. Typed words carry no action. */
+    suspend fun onPicksText() {
+        showPicksCard(DeployPicks.NO_MASK, NO_CARD)
+    }
+
+    /** The picker's taps: `s:<mask>` re-renders, `go:<mask>` fires, anything else re-shows. */
+    suspend fun onPicksTap(action: String, fromId: Long?, messageId: Long) {
+        when (val tap = DeployPicks.parse(action)) {
+            is DeployPicks.Tap.Show -> showPicksCard(tap.mask, messageId)
+            is DeployPicks.Tap.Go -> launchPicked(tap.mask, fromId, messageId)
+            null -> showPicksCard(DeployPicks.NO_MASK, messageId)
+        }
+    }
+
+    /**
+     * The card, edited in place when the tap named its message; an unknown
+     * id (a callback shape without `message`) or a failed edit births a
+     * fresh one. Best-effort by law — the tap's own mask is the state.
+     */
+    private suspend fun showPicksCard(mask: Int, messageId: Long) {
+        val edited = messageId != NO_CARD &&
+            (edit?.invoke(messageId, DeployPicks.card(mask), DeployPicks.keyboard(mask)) ?: false)
+        if (edited) return
+        val markup = DeployPicks.keyboard(mask)
+        val text = DeployPicks.card(mask)
+        val pair = sayPair
+        if (pair != null) pair(text, text, false, markup) else say(text, false, markup)
+    }
+
+    /**
+     * THE PICKED DOOR, in the one-tap order: the card dies → ONE announce
+     * (its message id is the receipt — no receipt, no spawn) → the sibling
+     * jobs in catalog order. A leg that fails is a VALUE (the rest still
+     * fire); a leg whose durable job already runs is skipped and named.
+     */
+    private suspend fun launchPicked(mask: Int, fromId: Long?, messageId: Long) {
+        val owner = ownerUserId()
+        val picked = DeployPicks.picked(mask)
+        when {
+            !machine.authorize(fromId, owner) -> say(NOT_OWNER, true, null)
+            picked.isEmpty() -> say(DeployPicks.EMPTY, false, null)
+            else -> launchFree(picked, fromId, owner, messageId)
+        }
+    }
+
+    /** The free legs (their own slot and durable job say so) through the door; one refuse when none is. */
+    private suspend fun launchFree(picked: List<DeployPicks.App>, fromId: Long?, owner: Long?, messageId: Long) {
+        val free = picked.filterNot { app ->
+            machine.confirm(app.target, fromId, owner) is Verdict.InFlight && busy(app.target)
+        }
+        if (free.isEmpty()) {
+            say(DeployPicks.ALL_IN_FLIGHT, false, null)
+            return
+        }
+        val skipped = picked - free.toSet()
+        if (messageId != NO_CARD) {
+            val died = edit?.invoke(messageId, DeployPicks.flownCard(free, skipped), null) ?: false
+            if (!died) {
+                logger.warn {
+                    "deploy-picks: the card edit failed (message_id=$messageId) — " +
+                        "the in-flight refusal is the backstop"
+                }
+            }
+        }
+        val receipt = say(DeployPicks.announce(free, skipped), true, null)
+        if (receipt == null) {
+            logger.warn { "deploy-picks: the announce did NOT land — spawn REFUSED (no blind restarts)" }
+            say(ANNOUNCE_FAILED, true, null)
+            return
+        }
+        val outcomes = free.map { spawnPicked(it) }
+        say(DeployPicks.spawnedNote(outcomes), false, null)
+    }
+
+    /** One leg through THE SAME spawn edge /deploy uses; its shot is spent only when it landed. */
+    @Suppress("TooGenericExceptionCaught") // the spawn edge: a failure is a value; the rest of the pick still fires
+    private suspend fun spawnPicked(app: DeployPicks.App): DeployPicks.Outcome = try {
+        spawn(app.target)
+        machine.spent(app.target)
+        DeployPicks.Outcome(app, null)
+    } catch (e: CancellationException) {
+        throw e // shutdown must stay honest: cancellation never becomes a leg failure
+    } catch (e: Exception) {
+        logger.error(e) { "deploy-picks: ${app.appName} spawn FAILED — the daemon stays up, the shot stays free" }
+        DeployPicks.Outcome(app, e.message ?: e::class.simpleName.orEmpty())
     }
 
     /** The card's flown shape — the header kept, the keyboard gone, the choice marked. */

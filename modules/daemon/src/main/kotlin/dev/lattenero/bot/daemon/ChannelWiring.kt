@@ -13,6 +13,7 @@ import dev.lattenero.bot.channel.CarbonDoc
 import dev.lattenero.bot.channel.CarbonText
 import dev.lattenero.bot.channel.ChannelClient
 import dev.lattenero.bot.channel.DeployCommand
+import dev.lattenero.bot.channel.DeployPicks
 import dev.lattenero.bot.channel.FileMenu
 import dev.lattenero.bot.channel.FileTaps
 import dev.lattenero.bot.channel.VoiceTranscribe
@@ -2026,6 +2027,16 @@ private fun buildPoller(
                             update.data.startsWith("dep:") ->
                                 deployFlow.onTap(update.data.removePrefix("dep:"), update.fromId)
 
+                            // /fleet_deploy_n's picker (10/12): the same law —
+                            // the card's buttons carry the mask, the tap names
+                            // its own message, and nothing reaches the agent.
+                            update.data.startsWith(DeployPicks.PREFIX) ->
+                                deployFlow.onPicksTap(
+                                    update.data.removePrefix(DeployPicks.PREFIX),
+                                    update.fromId,
+                                    update.messageId,
+                                )
+
                             else -> commands.onCallback(update.data, update.updateId, update.fromId)
                                 ?.let { reply ->
                                     speakReply(mirror, cfg.chatId, reply, richSpeak, speak, richText, speakText)
@@ -2300,17 +2311,19 @@ private suspend fun fleetDispatch(
     speak: suspend (String, Boolean, JsonObject?) -> Long?,
     richSpeak: suspend (String, Boolean, JsonObject?) -> Long?,
 ) {
+    // /fleet_deploy_n (10/12): the PICKER lives on the phone as a card
+    // whose buttons carry the mask — it never rides the runner (a TTY
+    // screen cannot run under the daemon) and never needs a remembered id.
+    // One table, one branch per door: the picker, the deploy legs, the
+    // hard restart, then the generic runner.
     val leg = FleetCommands.deployTarget(text)
-    if (leg != null) {
-        deploy.onText(leg, fromId)
-        return
+    when {
+        FleetCommands.isDeployPicks(text) -> deploy.onPicksText()
+        leg != null -> deploy.onText(leg, fromId)
+        FleetCommands.isRestartZcode(text) && FleetCommands.isRestartLive(text) ->
+            restartZcodeNow(fromId, owner, logsDir, speak)
+        else -> answerFleet(fleetNow(text, fromId, owner, logsDir), richSpeak, speak)
     }
-    if (FleetCommands.isRestartZcode(text) && FleetCommands.isRestartLive(text)) {
-        restartZcodeNow(fromId, owner, logsDir, speak)
-        return
-    }
-    val reply = fleetNow(text, fromId, owner, logsDir)
-    answerFleet(reply, richSpeak, speak)
 }
 
 /**

@@ -49,13 +49,17 @@ sealed interface InboundUpdate {
 
     /**
      * A button tap (the markup hot-fix): `data` is the callback_data
-     * (Python's R5 vocabulary), `callbackId` answers the tap's toast.
+     * (Python's R5 vocabulary), `callbackId` answers the tap's toast, and
+     * `messageId` is the card the button lives on — a menu that edits in
+     * place (the deploy picker) names THAT message, never a remembered one
+     * (0 when the shape arrives without one: the menu births a fresh card).
      */
     data class Callback(
         override val updateId: Long,
         override val fromId: Long?,
         val callbackId: String,
         val data: String,
+        val messageId: Long = 0,
     ) : InboundUpdate
 
     /**
@@ -93,6 +97,20 @@ data class PollOutcome(
     val conflict: Boolean = false,
     val cursorLost: Boolean = false,
 )
+
+/**
+ * The card a tap belongs to (`callback_query.message.message_id`). The
+ * owner's cast law (10/12) forbids downcasts, so this stays total with
+ * `is` narrowings — the boundary JSON is a foreign shape, the last-resort
+ * case the law names — and any shape without the id answers 0 (an in-place
+ * menu births a fresh card instead of editing a guessed message).
+ */
+private fun cardIdOf(callback: JsonObject): Long {
+    val message = callback["message"]
+    if (message !is JsonObject) return 0L
+    val id = message["message_id"]
+    return if (id is JsonPrimitive) id.longOrNull ?: 0L else 0L
+}
 
 /**
  * B3b's poller — getUpdates as a Kap Process, SHIPPED OFF (`poll` knob in
@@ -309,7 +327,13 @@ class Poller(
         val data = (callback["data"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return null
         val fromId = from(callback)
         if (fromId != owner) return null
-        return InboundUpdate.Callback(updateId = updateId, fromId = fromId, callbackId = callbackId, data = data)
+        return InboundUpdate.Callback(
+            updateId = updateId,
+            fromId = fromId,
+            callbackId = callbackId,
+            data = data,
+            messageId = cardIdOf(callback),
+        )
     }
 
     /**

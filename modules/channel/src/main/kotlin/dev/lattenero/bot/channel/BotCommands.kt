@@ -4225,6 +4225,7 @@ class BotCommands(
             MenuCommand("fleet_deploy_brain", "brain deploy (launchd)"),
             MenuCommand("fleet_deploy_bot", "bot deploy (launchd)"),
             MenuCommand("fleet_deploy_all", "the four legs, in their order"),
+            MenuCommand("fleet_deploy_n", "the deploy picker — toggle apps, then one 🚀 Deploy"),
             MenuCommand("fleet_worktree_sweep", "worktrees/branches — audit · «--clean» cleans"),
             MenuCommand("brain", "asks the agent-brain RAG — /brain status for the pulse"),
             MenuCommand("memory", "brain memories — /memory «text» · recent [k] · status"),

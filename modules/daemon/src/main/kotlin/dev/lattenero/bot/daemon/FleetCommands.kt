@@ -114,6 +114,14 @@ internal object FleetCommands {
     }
 
     /**
+     * /fleet_deploy_n (10/12): the interactive picker's phone twin. The verb
+     * exists in the hub for the terminal; on the phone it never rides the
+     * runner (a screen needs a TTY) — the wiring answers with the picker
+     * card, and the card's taps run the picked legs through the deploy flow.
+     */
+    internal fun isDeployPicks(text: String): Boolean = callOf(text).verb == "deploy-n"
+
+    /**
      * The hard restart rides its OWN throat, like the deploy legs: the verb
      * KILLS the app, so it never runs in the generic script runner — the
      * wiring arms a Ghostty tab outside ZCode instead.
