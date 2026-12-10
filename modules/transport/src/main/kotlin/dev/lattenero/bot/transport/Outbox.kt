@@ -3,15 +3,10 @@ package dev.lattenero.bot.transport
 import dev.lattenero.bot.contracts.OutboxItem
 import dev.lattenero.bot.contracts.PyText
 import io.github.oshai.kotlinlogging.KotlinLogging
-import kap.Delay
-import kap.Kap
-import kap.Schedule
-import kap.TimeBudget
-import kap.evalGraph
 import kap.fs.AtomicFile
-import kap.retry
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kap.fs.Flock
+import kap.fs.LockDeadline
+import kap.fs.PollInterval
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -21,22 +16,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.File
 import java.io.IOException
-import java.io.RandomAccessFile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-private val logger = KotlinLogging.logger {}
-
-/**
- * The busy signal as a VALUE: another process holds the flock right now.
- * The retry policy polls it away — this exception is never a transport
- * failure (those rethrow immediately, the schedule's doWhile gate sees
- * to it); it only ever reaches a caller wrapped as the deadline's
- * IOException.
- */
-private class FlockBusy(path: File) : IOException("flock busy: $path")
+private val log = KotlinLogging.logger {}
 
 /**
  * The outbox (utils/http.py _outbox_*): messages that failed to send
@@ -56,11 +41,6 @@ class Outbox(
     private val now: () -> Double = { System.currentTimeMillis() / MILLIS_PER_SECOND },
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
-    // the RLock: one flock attempt at a time in THIS process (a second
-    // concurrent channel would throw OverlappingFileLockException, not
-    // block — the mutex keeps the file lock a cross-process concern)
-    private val jvmLock = Mutex()
-
     /**
      * Enqueues a message: text capped to CH_REPLY code points, the box keeps
      * the LAST [MAX_BOX]. [loud] rides the item (24/11): a key-moment
@@ -86,7 +66,7 @@ class Outbox(
         } catch (e: IOException) {
             // the message is lost from the outbox but send already tried
             // 3 times — degrade with a log, never raise
-            logger.warn { "outbox_put: ${e.message}" }
+            log.warn { "outbox_put: ${e.message}" }
         }
     }
 
@@ -104,7 +84,7 @@ class Outbox(
             }
             taken
         } catch (e: IOException) {
-            logger.warn { "outbox_flush swap: ${e.message}" }
+            log.warn { "outbox_flush swap: ${e.message}" }
             null
         }
     }
@@ -117,7 +97,7 @@ class Outbox(
                 JsonArray(remaining.map { it.toJson() } + box.asBox().map { it.toJson() })
             }
         } catch (e: IOException) {
-            logger.warn { "outbox_flush put_back (${remaining.size} lost): ${e.message}" }
+            log.warn { "outbox_flush put_back (${remaining.size} lost): ${e.message}" }
         }
     }
 
@@ -132,51 +112,27 @@ class Outbox(
     // ── the AtomicStore pattern ───────────────────────────────────────────
 
     /**
-     * update_cross_process: flock with a deadline around a
-     * read-modify-write. [fn] receives the current box (the default when
-     * the file is missing or broken) and returns the new box — null
-     * means "don't write" (update's contract). The wait for the lock is
-     * a Kap retry policy (U0's no-manual-concurrency sweep): busy is an
-     * EXCEPTION the schedule polls away at Python's cadence, and the
-     * deadline exhaustion rethrows wrapped as the same timeout
-     * IOException Python's flock deadline raised — byte-exact contract.
+     * update_cross_process: the cross-process read-modify-write behind
+     * kap-fs's [Flock] — the same 10 s deadline and 100 ms poll this class
+     * carried by hand (kap-fs absorbed the flock from this very outbox, so
+     * one implementation again). [fn] receives the current box (the default
+     * when the file is missing or broken) and returns the new box — null
+     * means "don't write" (update's contract). Deadline exhaustion throws
+     * kap-fs's `FlockTimeoutException`, an IOException with the same
+     * "lock held by another process (possible nesting)" verdict.
      */
     private suspend fun updateCrossProcess(default: JsonElement, fn: (JsonElement) -> JsonElement?): JsonElement? {
-        val lockPath = File(path.path + ".lock")
-        lockPath.parentFile?.mkdirs()
-        return jvmLock.withLock {
-            RandomAccessFile(lockPath, "rw").use { raf ->
-                try {
-                    Kap {
-                        val lock = raf.channel.tryLock() ?: throw FlockBusy(lockPath)
-                        try {
-                            val cur = read() ?: default
-                            val new = fn(cur)
-                            if (new != null) write(new)
-                            new
-                        } finally {
-                            lock.release()
-                        }
-                    }.retry(flockPolicy()).evalGraph()
-                } catch (e: FlockBusy) {
-                    throw IOException(
-                        "flock timeout (${FLOCK_TIMEOUT_S.toInt()}s): $lockPath — " +
-                            "lock held by another process (possible nesting)",
-                        e,
-                    )
-                }
-            }
+        log.debug { "outbox flock acquire: ${path.name}.lock" }
+        return Flock(File(path.path + ".lock"), timeSource).withLock(
+            deadline = LockDeadline(FLOCK_TIMEOUT),
+            poll = PollInterval(POLL),
+        ) {
+            val cur = read() ?: default
+            val new = fn(cur)
+            if (new != null) write(new)
+            new
         }
     }
-
-    /**
-     * The flock wait as schedule algebra: only the busy signal retries
-     * (a transport failure rethrows immediately — doWhile's gate), at
-     * the 100 ms poll cadence, for at most the 10 s deadline.
-     */
-    private fun flockPolicy(): Schedule<Throwable> =
-        Schedule.doWhile<Throwable> { it is FlockBusy } and
-            Schedule.spaced<Throwable>(Delay(POLL)).withMaxDuration(TimeBudget(FLOCK_TIMEOUT), timeSource)
 
     private fun read(): JsonElement? = try {
         Json.parseToJsonElement(path.readText())
