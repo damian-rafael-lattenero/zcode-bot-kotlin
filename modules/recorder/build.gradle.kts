@@ -19,6 +19,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kap.core)
     implementation(libs.kap.resilience)
+    implementation(libs.kap.fs)
     testImplementation(kotlin("test"))
 }
 

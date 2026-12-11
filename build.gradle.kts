@@ -10,11 +10,11 @@ group = "dev.lattenero"
 version = "0.1.0"
 
 // ── kap version per environment ────────────────────────────────────────────
-// 6.0.0 is a local-only release: local dev resolves it from mavenLocal, and
+// 6.1.0 is a local-only release: local dev resolves it from mavenLocal, and
 // GitHub CI builds the JVM artifacts from a pinned kap checkout before the
 // build (publishJvmToMavenLocal -PskipSigning). kap-detekt-rules keeps its
 // own pinned version.
-val kapVersion = providers.gradleProperty("kapVersion").orElse("6.0.0")
+val kapVersion = providers.gradleProperty("kapVersion").orElse("6.1.0")
 subprojects {
     configurations.configureEach {
         resolutionStrategy.eachDependency {
@@ -52,7 +52,7 @@ subprojects {
             // The doctrine's own rules (CE-arm, ManualWaitLoop, VolatileRMW) run
             // on this repo — the audit 17/11 P2: built+published, never
             // self-applied anywhere.
-            "detektPlugins"("io.github.damian-rafael-lattenero:kap-detekt-rules:6.0.0")
+            "detektPlugins"("io.github.damian-rafael-lattenero:kap-detekt-rules:6.1.0")
         }
         configure<DetektExtension> {
             buildUponDefaultConfig = true

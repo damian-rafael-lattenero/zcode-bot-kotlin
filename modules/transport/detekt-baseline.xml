@@ -1,0 +1,30 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>NoDowncast:Outbox.kt:Outbox$box as? JsonArray</ID>
+    <ID>NoDowncast:Outbox.kt:Outbox$readDirect() as? JsonArray</ID>
+    <ID>NoDowncast:Outbox.kt:Outbox$this as? JsonArray</ID>
+    <ID>NoDowncast:Selftest.kt:Selftest$(api.call("getMe") as? JsonObject)?.get("result") as? JsonObject</ID>
+    <ID>NoDowncast:Selftest.kt:Selftest$api.call("getMe") as? JsonObject</ID>
+    <ID>NoDowncast:Selftest.kt:Selftest$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:Selftest.kt:Selftest$result["username"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:SendPolicy.kt:SendPolicy$t as? TgHttpException</ID>
+    <ID>NoDowncast:Sender.kt:Sender$e as? TgHttpException</ID>
+    <ID>NoDowncast:TgApi.kt:(r as? JsonObject)?.get("result") as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:TgApi$(info as? JsonObject)?.get("result") as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:TgApi$info as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:TgApi$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgApi.kt:TgHttpException.Companion$(Json.parseToJsonElement(bodyText) as? JsonObject) ?.get("description") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgApi.kt:TgHttpException.Companion$(Json.parseToJsonElement(bodyText) as? JsonObject) ?.get("parameters") as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:TgHttpException.Companion$Json.parseToJsonElement(bodyText) as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:TgHttpException.Companion$params?.get("retry_after") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgApi.kt:r as? JsonObject</ID>
+    <ID>NoDowncast:TgApi.kt:result["message_id"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgApi.kt:t as? TgHttpException</ID>
+    <ID>NoDowncast:TgConfig.kt:TgConfig.Companion$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:TgConfig.kt:TgConfig.Companion$root?.get("firehose_token") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgConfig.kt:TgConfig.Companion$root?.get("owner_user_id") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TgConfig.kt:TgConfig.Companion$root?.get("token") as? JsonPrimitive</ID>
+  </CurrentIssues>
+</SmellBaseline>

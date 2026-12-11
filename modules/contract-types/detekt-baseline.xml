@@ -1,0 +1,20 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>NoDowncast:StateFormats.kt:ActiveTurns$v as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:BotSession.Companion$o["model"] as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:CotCache.Companion$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:StateFormats.kt:CotCache.Companion$o["phs"] as? JsonArray</ID>
+    <ID>NoDowncast:StateFormats.kt:OutboxItem.Box$it as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:OutboxItem.Companion$o["markup"] as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:QueueItem.Companion$o["act"] as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:Queues$it as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:Queues$v as? JsonArray</ID>
+    <ID>NoDowncast:StateFormats.kt:StateFiles$json.parseToJsonElement(text) as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:WorkersRegistry$v as? JsonObject</ID>
+    <ID>NoDowncast:StateFormats.kt:it as? JsonPrimitive</ID>
+    <ID>NoDowncast:StateFormats.kt:this[k] as? JsonArray</ID>
+    <ID>NoDowncast:StateFormats.kt:this[k] as? JsonPrimitive</ID>
+  </CurrentIssues>
+</SmellBaseline>

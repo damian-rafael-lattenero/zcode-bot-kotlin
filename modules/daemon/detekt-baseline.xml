@@ -2,6 +2,140 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>NoDowncast:BrainFetch.kt:BrainEndpoint$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:BusProducer.kt:BusProducer$event["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:BusProducer.kt:BusProducer$frame.event["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:BusProducer.kt:BusProducer$frame.event["usage"] as? JsonObject</ID>
+    <ID>NoDowncast:BusProducer.kt:event["input"] as? JsonObject</ID>
+    <ID>NoDowncast:BusProducer.kt:event[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:CarbonLane.kt:CarbonLane$((response as? JsonObject)?.get("result") as? JsonArray)?.firstOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:CarbonLane.kt:CarbonLane$(response as? JsonObject)?.get("result") as? JsonArray</ID>
+    <ID>NoDowncast:CarbonLane.kt:CarbonLane$first?.get("message_id") as? JsonPrimitive</ID>
+    <ID>NoDowncast:CarbonLane.kt:CarbonLane$response as? JsonObject</ID>
+    <ID>NoDowncast:CarbonLane.kt:CarbonLane$result as? PressResult.Ready</ID>
+    <ID>NoDowncast:ChannelWiring.kt:(Json.parseToJsonElement(answer.resultJson) as? JsonObject) ?.get("context") as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:Json.parseToJsonElement(answer.resultJson) as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:Json.parseToJsonElement(text) as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:answer as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:ChannelWiring.kt:chat as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:client.query(ChannelQuery.ActiveTaskIds(it.workspacePath)) as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:ChannelWiring.kt:client.query(ChannelQuery.BotStatus) as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:ChannelWiring.kt:client.query(ChannelQuery.TaskSnapshot(taskId, ws, messageLimit = 1)) as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:ChannelWiring.kt:context["activeTaskId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:context["workspacePath"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:ctx.get("activeTaskId") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:ctx.get("workspacePath") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:frame.event["requestId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:frame.event["status"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:frame.event["subagentAgentId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:frame.event["toolCallId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:frame.event["type"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:it as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:jsonObjectOrNull(answer.resultJson)?.get("context") as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:root["reason"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelWiring.kt:run as? NuScriptRunner.Run.Ran</ID>
+    <ID>NoDowncast:ChannelWiring.kt:runningJson ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } as? JsonArray</ID>
+    <ID>NoDowncast:ChannelWiring.kt:statusJson ?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } as? JsonObject</ID>
+    <ID>NoDowncast:ChannelWiring.kt:status["context"] as? JsonObject</ID>
+    <ID>NoDowncast:CliLogs.kt:CliLogParser$json.parseToJsonElement(line) as? JsonObject</ID>
+    <ID>NoDowncast:CliLogs.kt:CliLogParser$obj["context"] as? JsonObject</ID>
+    <ID>NoDowncast:CliLogs.kt:CliLogParser$obj["event"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:CliLogs.kt:CliLogParser$obj["sessionId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:CliLogs.kt:CliLogParser$obj["timestamp"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ConnTrack.kt:ConnTrackMachine$context?.get("delayMs") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ConnTrack.kt:ConnTrackMachine$context?.get("reason") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ConnTrack.kt:ConnTrackMachine$context?.get("status") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ConnTrack.kt:ConnTrackMachine$context["reason"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ConnTrack.kt:ConnTrackMachine$this?.get(key) as? JsonPrimitive</ID>
+    <ID>NoDowncast:DeploySpawn.kt:DeployScriptKnob$Json.parseToJsonElement(daemonJson.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:DeploySpawn.kt:DeployScriptKnob$root?.get(key) as? JsonPrimitive</ID>
+    <ID>NoDowncast:EventBusKnob.kt:SwitchKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:FileQuestionBoardStore.kt:FileQuestionBoardStore$Json.parseToJsonElement(file.readText()) as? JsonArray</ID>
+    <ID>NoDowncast:FileQuestionBoardStore.kt:FileQuestionBoardStore$it as? JsonObject</ID>
+    <ID>NoDowncast:FileQuestionBoardStore.kt:FileQuestionBoardStore$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:FilesCommands.kt:FilesCommands$Json.parseToJsonElement(snapshotJson) as? JsonObject</ID>
+    <ID>NoDowncast:FilesCommands.kt:FilesCommands$it as? JsonObject</ID>
+    <ID>NoDowncast:FilesCommands.kt:FilesCommands$root["fileChanges"] as? JsonArray</ID>
+    <ID>NoDowncast:FilesCommands.kt:FilesCommands$turn["snapshots"] as? JsonArray</ID>
+    <ID>NoDowncast:FilesCommands.kt:this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:FleetCommands.kt:FleetCommands$this[key] as? kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$Json.parseToJsonElement(stateFile.readText()) as? JsonArray</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$element as? JsonObject</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["at"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["outcome"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["sid"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["status"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["title"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GlobalNoticesIo.kt:GlobalNoticesIo$row["ws"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:InterventionsWatch.kt:InterventionsWatch$Json.parseToJsonElement(resultJson) as? JsonObject</ID>
+    <ID>NoDowncast:InterventionsWatch.kt:InterventionsWatch$it as? JsonObject</ID>
+    <ID>NoDowncast:InterventionsWatch.kt:InterventionsWatch$root?.get("runtime") as? JsonObject</ID>
+    <ID>NoDowncast:InterventionsWatch.kt:InterventionsWatch$runtime[key] as? JsonArray</ID>
+    <ID>NoDowncast:LiveVerbs.kt:input["pattern"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:LiveVerbs.kt:it as? JsonPrimitive</ID>
+    <ID>NoDowncast:MetricsKnob.kt:MetricsKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:NotificationsKnob.kt:NotificationsKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:OnOffKnob.kt:OnOffKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:OtelKnob.kt:OtelKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:PaletteStore.kt:PaletteStore$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:PaletteStore.kt:PaletteStore$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:PaletteStore.kt:PaletteStore$root["counts"] as? JsonObject</ID>
+    <ID>NoDowncast:PaletteStore.kt:PaletteStore$root["registered"] as? JsonArray</ID>
+    <ID>NoDowncast:PaletteStore.kt:PaletteStore$value as? JsonPrimitive</ID>
+    <ID>NoDowncast:PollKnob.kt:PollKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:PromptTap.kt:(Json.parseToJsonElement(answer.resultJson) as? JsonObject) ?.get("context") as? JsonObject</ID>
+    <ID>NoDowncast:PromptTap.kt:Json.parseToJsonElement(answer.resultJson) as? JsonObject</ID>
+    <ID>NoDowncast:PromptTap.kt:ctx?.get("activeTaskId") as? JsonPrimitive</ID>
+    <ID>NoDowncast:PromptTap.kt:ctx?.get("workspacePath") as? JsonPrimitive</ID>
+    <ID>NoDowncast:QuotaWatchKnob.kt:QuotaWatchKnob$json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:QuotaWatchKnob.kt:QuotaWatchKnob$root[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:RestartSpawn.kt:RestartSpawn$launch as? NuScriptRunner.Run.Ran</ID>
+    <ID>NoDowncast:RestartSpawn.kt:RestartSpawn$run(fleetScript, tabReadArgv(), logFile) as? NuScriptRunner.Run.Ran</ID>
+    <ID>NoDowncast:RestartSpawn.kt:direct as? NuScriptRunner.Run.Ran</ID>
+    <ID>NoDowncast:RolloutReader.kt:RolloutReader$Json.parseToJsonElement(line) as? JsonObject</ID>
+    <ID>NoDowncast:SendKnob.kt:SendKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:SendKnob.kt:SendKnob$root?.get(KEY) as? JsonPrimitive</ID>
+    <ID>NoDowncast:SpectatorCore.kt:SpectatorCore$record["response"] as? JsonObject</ID>
+    <ID>NoDowncast:SpectatorCore.kt:SpectatorCore$resp["toolCalls"] as? JsonArray</ID>
+    <ID>NoDowncast:SpectatorCore.kt:SpectatorCore$tc["input"] as? JsonObject</ID>
+    <ID>NoDowncast:SpectatorIo.kt:SpectatorIo$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:SpectatorIo.kt:SpectatorIo$o?.get(k) as? JsonPrimitive</ID>
+    <ID>NoDowncast:SpineShadowKnob.kt:SpineShadowKnob$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:StopResultParsers.kt:(Json.parseToJsonElement(resultJson) as? JsonObject)?.get("stopped") as? JsonArray</ID>
+    <ID>NoDowncast:StopResultParsers.kt:Json.parseToJsonElement(resultJson) as? JsonObject</ID>
+    <ID>NoDowncast:StopResultParsers.kt:element as? JsonPrimitive</ID>
+    <ID>NoDowncast:SubagentNotifs.kt:SubagentNotifs$Json.parseToJsonElement(stateFile.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:SubagentNotifs.kt:SubagentNotifs$el as? JsonObject</ID>
+    <ID>NoDowncast:SubagentNotifs.kt:SubagentNotifs$obj["atMs"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:SubagentNotifs.kt:SubagentNotifs$obj["outcome"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TasksHistoryIo.kt:TasksHistoryIo$Json.parseToJsonElement(data.orEmpty()) as? JsonObject</ID>
+    <ID>NoDowncast:TasksHistoryIo.kt:TasksHistoryIo$sel["options"] as? JsonObject</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$ed as? JsonObject</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$el as? JsonObject</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$inp["edits"] as JsonArray</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$inp["edits"] as? JsonArray</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$inp["questions"] as? JsonArray</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$inp["todos"] as? JsonArray</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$inp[k] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$it as? JsonObject</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$o as? JsonObject</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$q["multiSelect"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$q["options"] as? JsonArray</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$todo["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$todo["priority"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ToolBox.kt:ToolBox$todo["status"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnMetricsTap.kt:TurnMetricsTap$event[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnMetricsTap.kt:TurnMetricsTap$frame.event["type"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnSpanTracker.kt:TurnSpanTracker$event["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnSpanTracker.kt:TurnSpanTracker$event[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:WiringFragments.kt:input[k] as? JsonPrimitive</ID>
+    <ID>NoDowncast:WiringFragments.kt:snapshot as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:ZconnShadow.kt:ZconnShadow$result as? PassResult.Spoke</ID>
+    <ID>NoDowncast:ZconnShadow.kt:context?.get("statusMessage") as? JsonPrimitive</ID>
+    <ID>NoDowncast:ZconnText.kt:ZconnText$this?.get(key) as? JsonPrimitive</ID>
     <ID>StringShouldBeRawString:DeployFlow.kt:DeployFlow.Companion$"🚀 &lt;b&gt;Deploy&lt;/b&gt;\nWhat do I deploy? Tapping IS launching — a single time per target, " + "the row dies on the tap:\n" + "🤖 &lt;b&gt;Bot Kotlin&lt;/b&gt; — build (tests included) → install → the LaunchAgent restarts the daemon\n" + "🍴 &lt;b&gt;ZCode Fork&lt;/b&gt; — build NOW (~15 min, phase notices, the app stays alive) → " + "closes ZCode on its own → swap → reopens (a few seconds of 📡 channel at the end)\n" + "📱 &lt;b&gt;WhatsApp (whatsdigest)&lt;/b&gt; — build with tests → install → the groups bot's " + "LaunchAgent restarts and verifies itself (never touches THIS daemon)\n" + "🧠 &lt;b&gt;Brain (agent-brain)&lt;/b&gt; — build (installDist + detekt) → install → the brain's " + "LaunchAgent restarts (brief /brain and memory outage; the plugin reconnects on its own)\n" + "🚀 &lt;b&gt;All&lt;/b&gt; — kills any deploy in flight, then fork FIRST, then brain, " + "the daemon and the WhatsApp bot (sibling launchd jobs)"</ID>
     <ID>StringShouldBeRawString:DeployFlow.kt:DeployFlow.Companion$"🚀 &lt;b&gt;Deploy&lt;/b&gt;\nWhat do I deploy? Tapping IS launching — a single time per target, " + "the row dies on the tap:\n\n" + Tables.html( header = listOf("Target", "What it does"), rows = listOf( listOf( "🤖 Bot Kotlin", "build (tests included) → install → the LaunchAgent restarts the daemon", ), listOf( "🍴 ZCode Fork", "build NOW (~15 min, phase notices, the app stays alive) → closes ZCode on its own → " + "swap → reopens (a few seconds of 📡 channel at the end)", ), listOf( "📱 WhatsApp (whatsdigest)", "build with tests → install → the groups bot's LaunchAgent restarts and " + "verifies itself (never touches THIS daemon)", ), listOf( "🧠 Brain (agent-brain)", "build (installDist + detekt) → install → the brain's LaunchAgent restarts " + "(brief /brain and memory outage; the plugin reconnects on its own)", ), listOf( "🚀 All", "kills any deploy in flight, then fork FIRST, then brain, the daemon " + "and the WhatsApp bot (sibling launchd jobs)", ), ), )</ID>
     <ID>StringShouldBeRawString:NuScriptRunner.kt:NuScriptRunner$head + "&lt;pre&gt;" + headPart + "\n…✂️…\n" + tailPart + "&lt;/pre&gt;" + "\n✂️ it did not fit whole — full log: &lt;code&gt;" + PyText.esc(logPath) + "&lt;/code&gt; (/file brings it)"</ID>

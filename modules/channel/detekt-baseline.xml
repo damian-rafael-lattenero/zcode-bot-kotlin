@@ -2,6 +2,147 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>NoDowncast:ApiRetryText.kt:ApiRetryText$raw as? JsonObject</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$Json.parseToJsonElement(json) as? JsonArray</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$Json.parseToJsonElement(json) as? JsonObject</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$answer as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$contextAnswer() as? ContextAnswer.Ctx</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$ctx as? ContextAnswer.Ctx</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$el as? JsonPrimitive</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$it as? JsonObject</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$ops.query(ChannelQuery.TaskSnapshot(taskId, ws, messageLimit = 1)) as? QueryAnswer.Ok</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$root[key] as? JsonArray</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands$sent as? InboundAnswer.Answered</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands.Companion$Json.parseToJsonElement(json) as? JsonObject</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands.Companion$it as? JsonObject</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands.Companion$root.obj("quota")?.get("limits") as? JsonArray</ID>
+    <ID>NoDowncast:BotCommands.kt:BotCommands.Companion$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainCommands$costs as? BrainReply.Response</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$element as? JsonObject</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$json.parseToJsonElement(body) as? JsonArray</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$root["byKind"] as? JsonObject</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$root["bySource"] as? JsonObject</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$root["citations"] as? JsonArray</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$root["hits"] as? JsonArray</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$root["memories"] as? JsonArray</ID>
+    <ID>NoDowncast:BrainGateway.kt:BrainJson$value as? JsonPrimitive</ID>
+    <ID>NoDowncast:BrainGateway.kt:this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:CarbonText.kt:CarbonText$blocks.firstOrNull() as? CardBlock.Prose</ID>
+    <ID>NoDowncast:CarbonText.kt:CarbonText$body.singleOrNull() as? CardBlock.Code</ID>
+    <ID>NoDowncast:ChannelFrames.kt:it as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelFrames.kt:reply as? JsonObject</ID>
+    <ID>NoDowncast:ChannelFrames.kt:root["capabilities"] as? JsonArray</ID>
+    <ID>NoDowncast:ChannelFrames.kt:root["event"] as? JsonObject</ID>
+    <ID>NoDowncast:ChannelFrames.kt:root["replies"] as? JsonArray</ID>
+    <ID>NoDowncast:ChannelFrames.kt:root["type"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:ChannelFrames.kt:runCatching { Json.parseToJsonElement(line) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:ChannelFrames.kt:this[key] as? JsonObject</ID>
+    <ID>NoDowncast:ChannelFrames.kt:this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$Json.parseToJsonElement(json) as? JsonObject</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$it as? JsonObject</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$json?.let { runCatching { Json.parseToJsonElement(it) }.getOrNull() } as? JsonObject</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$plan["entitlements"] as? JsonArray</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$reset[key] as? JsonArray</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$root.obj("claimable")?.get("plans") as? JsonArray</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$root["offers"] as? JsonArray</ID>
+    <ID>NoDowncast:GiftsMenu.kt:GiftsMenu$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Keyboards.kt:Keyboards$lane.input?.get("description") as? JsonPrimitive</ID>
+    <ID>NoDowncast:Keyboards.kt:Keyboards$markup?.get("inline_keyboard") as? JsonArray</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$(runCatching { Json.parseToJsonElement(providerJson) }.getOrNull() as? JsonObject) ?.obj("config")?.obj("providerConfigRules")?.get("providerRules") as? JsonArray</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$it as? JsonObject</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$root["limits"] as? JsonArray</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$runCatching { Json.parseToJsonElement(providerJson) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:KimiQuota.kt:KimiQuota$value as? JsonObject</ID>
+    <ID>NoDowncast:LastPrompt.kt:LastPrompt$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:LastPrompt.kt:LastPrompt$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:LiveOrphanStore.kt:LiveOrphanStore$Json.parseToJsonElement(file.readText()) as? JsonObject</ID>
+    <ID>NoDowncast:LivePublisher.kt:LivePublisher$state.phase as TurnPhase.Done</ID>
+    <ID>NoDowncast:LiveTelegram.kt:LiveTelegram$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:LiveTurn.kt:LiveTurn$state.phase as? TurnPhase.Done</ID>
+    <ID>NoDowncast:LiveTurn.kt:LiveTurn$state.phase as? TurnPhase.Writing</ID>
+    <ID>NoDowncast:LiveTurn.kt:StreamEvents$event["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:LiveTurn.kt:StreamEvents$event["parentToolUseId"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:MenuMirror.kt:ConfigOptionsUpdate$event["configOptions"] as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:MenuMirror.kt:ConfigOptionsUpdate$o["currentValue"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:MenuMirror.kt:ConfigOptionsUpdate$o["id"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:MenuMirror.kt:ConfigOptionsUpdate$row as? JsonObject</ID>
+    <ID>NoDowncast:ModeMenu.kt:ModeMenu$Json.parseToJsonElement(snapshotJson) as? JsonObject</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$(runCatching { Json.parseToJsonElement(providerJson) }.getOrNull() as? JsonObject) ?.obj("config")?.obj("providerConfigRules")?.get("providerRules") as? JsonArray</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$it as? JsonObject</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$runCatching { Json.parseToJsonElement(providerJson) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:OpencodeQuota.kt:OpencodeQuota$value as? JsonObject</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$level as? kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$m as? JsonObject</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$mo["reasoningLevels"] as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$o["models"] as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$p as? JsonObject</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$root["plans"] as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:PlanMenu.kt:PlanMenu$root[key] as? JsonObject</ID>
+    <ID>NoDowncast:PlanMenu.kt:this[key] as? kotlinx.serialization.json.JsonPrimitive</ID>
+    <ID>NoDowncast:PlanQuota.kt:PlanQuota$Json.parseToJsonElement(json) as? JsonObject</ID>
+    <ID>NoDowncast:PlanQuota.kt:PlanQuota$it as? JsonObject</ID>
+    <ID>NoDowncast:PlanQuota.kt:PlanQuota$root.obj("quota")?.get("limits") as? JsonArray</ID>
+    <ID>NoDowncast:PlanQuota.kt:this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$(result as? JsonObject)?.get("result") as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:Poller.kt:Poller$callback["data"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$callback["id"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$e as? TgHttpException</ID>
+    <ID>NoDowncast:Poller.kt:Poller$it as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message["caption"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message["document"] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message["message_id"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message["photo"] as? kotlinx.serialization.json.JsonArray</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message["text"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:Poller.kt:Poller$message[shape.field] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$obj["from"] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$result as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$u as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$update["callback_query"] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$update["edited_message"] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller$update["message"] as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:Poller.Companion$it as? JsonObject</ID>
+    <ID>NoDowncast:Poller.kt:it as? JsonObject</ID>
+    <ID>NoDowncast:QuestionBoardStore.kt:entry["answers"] as? JsonObject</ID>
+    <ID>NoDowncast:QuestionBoardStore.kt:it as? JsonObject</ID>
+    <ID>NoDowncast:QuestionBoardStore.kt:it as? JsonPrimitive</ID>
+    <ID>NoDowncast:QuestionBoardStore.kt:option["response"] as? JsonObject</ID>
+    <ID>NoDowncast:QuestionBoardStore.kt:this[key] as? JsonArray</ID>
+    <ID>NoDowncast:Questions.kt:event["options"] as? JsonArray</ID>
+    <ID>NoDowncast:Questions.kt:event["questions"] as? JsonArray</ID>
+    <ID>NoDowncast:Questions.kt:it as? JsonObject</ID>
+    <ID>NoDowncast:Questions.kt:q["options"] as? JsonArray</ID>
+    <ID>NoDowncast:QuotaAlerts.kt:QuotaAlerts$snapshot.marks[plan] as? PlanQuota.Mark.Seen</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$data["limits"] as? JsonArray</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$element as? JsonObject</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$it as? JsonObject</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$root.obj("config") ?.obj("providerConfigRules") ?.get("providerRules") as? JsonArray</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$runCatching { Json.parseToJsonElement(json) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$runCatching { Json.parseToJsonElement(providerJson) }.getOrNull() as? JsonObject</ID>
+    <ID>NoDowncast:QuotaDirect.kt:QuotaDirect$this[key] as? JsonPrimitive</ID>
+    <ID>NoDowncast:RichVoice.kt:RichVoice$block["cells"] as? JsonArray</ID>
+    <ID>NoDowncast:RichVoice.kt:RichVoice$cell as? JsonObject</ID>
+    <ID>NoDowncast:RichVoice.kt:RichVoice$row as? JsonArray</ID>
+    <ID>NoDowncast:TranscriptFeed.kt:TranscriptFeed$input?.get("offset") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TranscriptFeed.kt:TranscriptFeed$input?.get(k) as? JsonPrimitive</ID>
+    <ID>NoDowncast:TranscriptFeed.kt:TranscriptFeed$lane.input?.get(k) as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$(entry as? JsonObject)?.get("toolName") as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$Json.parseToJsonElement(resultJson) as? JsonObject</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$element as? JsonObject</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$entry as? JsonObject</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$it as? JsonObject</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$it["role"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$message["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$message["parts"] as? JsonArray</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$message["tools"] as? JsonArray</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$part["content"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$part["toolIndex"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$part["type"] as? JsonPrimitive</ID>
+    <ID>NoDowncast:TurnDigest.kt:TurnDigest$root["messages"] as? JsonArray</ID>
     <ID>StringShouldBeRawString:BotCommands.kt:BotCommands$"callback \"$data\" -&gt; \"${Keyboards.callbackText(data)}\""</ID>
     <ID>StringShouldBeRawString:BotCommands.kt:BotCommands$"☢️ &lt;b&gt;Nuclear&lt;/b&gt; — emergency:\n" + "⏹️ stops ALL runs\n" + "💀 kills every zcode CLI on the Mac\n" + "🔄 restarts the app AND the bot, connects de cero\n\n" + "Confirm?"</ID>
     <ID>StringShouldBeRawString:BotCommands.kt:BotCommands.Companion$"📖 &lt;b&gt;The ${MENU.size}&lt;/b&gt; (the owner's MVP — the rest is hot-fix territory)\n\n" + Tables.html( header = listOf("Command", "What it does"), rows = MENU.map { (cmd, desc) -&gt; listOf("/$cmd", desc) }, ) + "\n\n" + HELP_FOOTER</ID>

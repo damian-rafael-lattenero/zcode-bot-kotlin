@@ -13,6 +13,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
+import kap.fs.AtomicFile
 
 /**
  * The I/O shell around [SnapshotEngine]: scans the state directory
@@ -108,13 +109,7 @@ class Recorder(
         val state = PrevState(
             current.mapValues { (_, s) -> PrevFile(s.fact.size, s.fact.mtimeMs, s.fact.sha256) },
         )
-        val tmp = File(outDir, "recorder-state.json.tmp")
-        tmp.outputStream().use { out ->
-            out.write(Json.encodeToString(state).toByteArray(StandardCharsets.UTF_8))
-            out.flush()
-            out.fd.sync()
-        }
-        Files.move(tmp.toPath(), prevState.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        AtomicFile.writeText(prevState, Json.encodeToString(state))
     }
 
     companion object {
