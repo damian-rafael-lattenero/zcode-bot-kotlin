@@ -11,10 +11,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # kap 6.0.0 is a local-only release (no Central yet), and GitHub has no
+      # kap 6.1.0 is a local-only release (no Central yet), and GitHub has no
       # ~/.m2: the runner builds the JVM artifacts from the pinned commit.
       # Bump the SHA together with kapVersion in build.gradle.kts.
-      - name: Check out kap 6.0.0
+      - name: Check out kap 6.1.0
         uses: actions/checkout@v4
         with:
           repository: damian-rafael-lattenero/kap
@@ -25,7 +25,7 @@ jobs:
           distribution: corretto
           java-version: "25" # daemon AND toolchain: detekt 2.0 runs its workers on any JDK >= 17
       - uses: gradle/actions/setup-gradle@v6
-      - name: Publish kap 6.0.0 to Maven Local (JVM artifacts only)
+      - name: Publish kap 6.1.0 to Maven Local (JVM artifacts only)
         run: .kap-src/gradlew -p .kap-src publishJvmToMavenLocal -PskipSigning
       - name: Tests + detekt
         run: ./gradlew test detekt
