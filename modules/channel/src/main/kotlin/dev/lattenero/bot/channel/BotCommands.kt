@@ -4175,6 +4175,16 @@ class BotCommands(
         internal const val BIND_CONFIRM_TRIES = 10
         internal const val BIND_CONFIRM_EVERY_MS = 200L
 
+        /** The deploy legs' menu rows — the Telegram «/» mirror of the hub's deploy verbs. */
+        private const val FLEET_DEPLOY_BRAIN = "fleet_deploy_brain"
+        private const val FLEET_DEPLOY_BRAIN_DESC = "brain deploy (launchd)"
+        private const val FLEET_DEPLOY_BOT = "fleet_deploy_bot"
+        private const val FLEET_DEPLOY_BOT_DESC = "bot deploy (launchd)"
+        private const val FLEET_DEPLOY_FORK = "fleet_deploy_fork"
+        private const val FLEET_DEPLOY_FORK_DESC = "ZCode fork deploy (launchd) — build, quit, swap, reopen"
+        private const val FLEET_DEPLOY_WHATSAPP = "fleet_deploy_whatsapp"
+        private const val FLEET_DEPLOY_WHATSAPP_DESC = "whatsdigest deploy (launchd) — build, install, relaunch"
+
         /**
          * The eight — the SINGLE source of both the «/» menu (BotMenu)
          * and /help's list, so they can never drift apart again (the
@@ -4222,8 +4232,10 @@ class BotCommands(
             MenuCommand("fleet_fleet_errors", "fresh fleet errors · «--since 2h»"),
             MenuCommand("fleet_deploy_status", "how each deploy ended and its pid"),
             MenuCommand("fleet_deploy_stop", "kills the four deploy jobs · «--dry-run» = read only"),
-            MenuCommand("fleet_deploy_brain", "brain deploy (launchd)"),
-            MenuCommand("fleet_deploy_bot", "bot deploy (launchd)"),
+            MenuCommand(FLEET_DEPLOY_BRAIN, FLEET_DEPLOY_BRAIN_DESC),
+            MenuCommand(FLEET_DEPLOY_BOT, FLEET_DEPLOY_BOT_DESC),
+            MenuCommand(FLEET_DEPLOY_FORK, FLEET_DEPLOY_FORK_DESC),
+            MenuCommand(FLEET_DEPLOY_WHATSAPP, FLEET_DEPLOY_WHATSAPP_DESC),
             MenuCommand("fleet_deploy_all", "the four legs, in their order"),
             MenuCommand("fleet_deploy_n", "the deploy picker — toggle apps, then one 🚀 Deploy"),
             MenuCommand("fleet_worktree_sweep", "worktrees/branches — audit · «--clean» cleans"),

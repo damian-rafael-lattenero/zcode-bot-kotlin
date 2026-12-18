@@ -1,5 +1,6 @@
 package dev.lattenero.bot.daemon
 
+import dev.lattenero.bot.channel.BotCommands
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -122,6 +123,19 @@ class FleetCommandsTest {
         assertEquals("bot", FleetCommands.deployTarget("/fleet_deploy_bot"))
         assertEquals("fork", FleetCommands.deployTarget("/fleet deploy-fork"))
         assertEquals("whatsapp", FleetCommands.deployTarget("/fleet_deploy_whatsapp"))
+    }
+
+    /**
+     * 18/12: the phone menu mirrors EVERY deploy leg — the fork and the
+     * whatsdigest bot have a `/fleet_deploy_*` row and route to their leg
+     * (the routing already knew both verbs; the menu rows were missing).
+     */
+    @Test
+    fun theForkAndWhatsappLegsAreOnTheMenuAndRouted() {
+        assertEquals("fork", FleetCommands.deployTarget("/fleet_deploy_fork"))
+        assertEquals("whatsapp", FleetCommands.deployTarget("/fleet_deploy_whatsapp"))
+        assertEquals(1, BotCommands.MENU.count { it.name == "fleet_deploy_fork" })
+        assertEquals(1, BotCommands.MENU.count { it.name == "fleet_deploy_whatsapp" })
     }
 
     @Test
