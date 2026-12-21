@@ -46,7 +46,15 @@ fun PendingQuestion.storeEntry(shortId: String): JsonObject = buildJsonObject {
     taskTitle?.let { put("taskTitle", JsonPrimitive(it)) }
     originLabel?.let { put("originLabel", JsonPrimitive(it)) }
     put("mid", JsonPrimitive(mid))
-    // (the AskUserQuestion questionnaire fields were deleted 20/12)
+    put("questionCount", JsonPrimitive(questionCount))
+    putJsonArray("questions") { questions.forEach { add(it.storeJson()) } }
+    put("questionIndex", JsonPrimitive(questionIndex))
+    if (multiSelect) put("multiSelect", JsonPrimitive(true))
+    putJsonObject("answers") {
+        answers.byIndex.forEach { (index, values) ->
+            putJsonArray(index.toString()) { values.forEach { add(JsonPrimitive(it)) } }
+        }
+    }
 }
 
 /**
@@ -68,7 +76,21 @@ fun pendingQuestionOf(entry: JsonObject): PendingQuestion? {
         options = entry.array("options").mapNotNull { it as? JsonObject }.mapNotNull { optionOf(it) },
         plan = entry.str("plan"),
         mid = entry.long("mid") ?: 0L,
-        // (the AskUserQuestion questionnaire fields were deleted 20/12)
+        questionCount = entry.int("questionCount") ?: 1,
+        questions = entry.array("questions").mapNotNull { it as? JsonObject }.map { itemOf(it) },
+        questionIndex = entry.int("questionIndex") ?: 0,
+        multiSelect = entry.bool("multiSelect") ?: false,
+        answers = QuestionAnswers(
+            (entry["answers"] as? JsonObject).orEmpty()
+                .mapNotNull { (index, value) ->
+                    val values = when (value) {
+                        is JsonArray -> value.mapNotNull { (it as? JsonPrimitive)?.content }
+                        is JsonPrimitive -> listOf(value.content) // the pre-24/11 scalar entry
+                        else -> emptyList()
+                    }
+                    index.toIntOrNull()?.let { it to values }
+                }.toMap(),
+        ),
         taskTitle = entry.str("taskTitle"),
         originLabel = entry.str("originLabel"),
     )
@@ -81,6 +103,13 @@ private fun QuestionOption.storeJson(): JsonObject = buildJsonObject {
     if (isDeny) put("isDeny", JsonPrimitive(true))
 }
 
+private fun QuestionItem.storeJson(): JsonObject = buildJsonObject {
+    put("header", JsonPrimitive(header))
+    put("text", JsonPrimitive(text))
+    putJsonArray("options") { options.forEach { add(it.storeJson()) } }
+    if (multiSelect) put("multiSelect", JsonPrimitive(true))
+}
+
 private fun optionOf(option: JsonObject): QuestionOption? {
     val id = option.str("optionId")?.takeIf { it.isNotEmpty() } ?: return null
     return QuestionOption(
@@ -90,5 +119,12 @@ private fun optionOf(option: JsonObject): QuestionOption? {
         isDeny = option.bool("isDeny") ?: false,
     )
 }
+
+private fun itemOf(item: JsonObject): QuestionItem = QuestionItem(
+    header = item.str("header").orEmpty(),
+    text = item.str("text").orEmpty(),
+    options = item.array("options").mapNotNull { it as? JsonObject }.mapNotNull { optionOf(it) },
+    multiSelect = item.bool("multiSelect") == true,
+)
 
 private fun JsonObject.array(key: String): JsonArray = this[key] as? JsonArray ?: JsonArray(emptyList())

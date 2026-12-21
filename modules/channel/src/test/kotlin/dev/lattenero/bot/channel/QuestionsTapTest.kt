@@ -2,6 +2,7 @@ package dev.lattenero.bot.channel
 
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,9 +82,28 @@ class QuestionsTapTest {
                     {"optionId":"deny","name":"Denegar","response":{"decision":"deny"}}]}
     """.trimIndent()
 
-    private val askUserQuestionEvent = """
+    private val elicitationEvent = """
         {"type":"elicitation_request","taskId":"task-q","requestId":"rq2","questions":[
            {"question":"¿qué base?","options":[{"value":"main","label":"main"}]}]}
+    """.trimIndent()
+
+    private val multiElicitationEvent = """
+        {"type":"elicitation_request","taskId":"task-q","requestId":"rm","questions":[
+           {"question":"¿qué base?","options":[{"value":"main","label":"main"},{"value":"dev","label":"dev"}]},
+           {"question":"¿qué runtime?","options":[{"value":"node","label":"node"}]}]}
+    """.trimIndent()
+
+    private val optionlessSecondEvent = """
+        {"type":"elicitation_request","taskId":"task-q","requestId":"ro","questions":[
+           {"question":"¿qué base?","options":[{"value":"main","label":"main"}]},
+           {"question":"¿notas?","header":"Notas"}]}
+    """.trimIndent()
+
+    private val multiSelectEvent = """
+        {"type":"elicitation_request","taskId":"task-q","requestId":"rms","questions":[
+           {"question":"¿qué bases?","multiSelect":true,"options":[
+             {"value":"main","label":"main"},{"value":"dev","label":"dev"},{"value":"qa","label":"qa"}]},
+           {"question":"¿qué runtime?","options":[{"value":"node","label":"node"}]}]}
     """.trimIndent()
 
     private fun commands(ops: FakeOps, board: QuestionBoard): BotCommands =
@@ -197,14 +217,233 @@ class QuestionsTapTest {
     }
 
     @Test
-    fun askUserQuestionEventSendsNoCardAndItsTapMissesHonestly(): Unit = runBlocking {
+    fun freeTextArmAnswersOnceThenDisarms() = runBlocking {
         val ops = FakeOps()
         val seams = Seams()
         val board = seams.board()
         val cmds = commands(ops, board)
-        feed(board, askUserQuestionEvent)
-        assertEquals(0, seams.sent.size) // the AskUserQuestion card is never mirrored (deleted 20/12)
+        feed(board, elicitationEvent)
+
+        cmds.onCallback("qf:q1", 10, OWNER) // the ✍️ arm
+        assertNull(cmds.handle("la main", 11)) // the answer: Resolved → the edit is the feedback
+
+        assertEquals(1, ops.responds.size)
+        val frame = ops.responds[0]
+        assertEquals("elicitation", frame.kind)
+        assertEquals("accept", frame.action)
+        val answers = frame.content?.get("answers") as? JsonObject
+        assertEquals(
+            "la main",
+            (answers?.get("¿qué base?") as? kotlinx.serialization.json.JsonPrimitive)?.content,
+        )
+        // questionCount == 1: the singular `answer` rides — byte-identical to the shape always flown
+        assertEquals(
+            "la main",
+            frame.content?.get("answer")?.let { it as kotlinx.serialization.json.JsonPrimitive }?.content,
+        )
+        assertNull(board.byShortId("q1")) // sealed
+
+        cmds.handle("otra cosa", 12) // the arm is gone: the text rides the normal route (the router's own tests cover that path)
+        assertEquals(
+            "⏳ That question is no longer pending.",
+            cmds.onCallback("qf:q1", 13, OWNER)?.text, // the board sealed: no re-arm, no second answer
+        )
+    }
+
+    @Test
+    fun unavailableFreeTextRearsTheArm() = runBlocking {
+        val ops = FakeOps()
+        val board = Seams().board()
+        val cmds = commands(ops, board)
+        feed(board, elicitationEvent)
+        ops.answer = RespondAnswer.Unavailable
+
+        cmds.onCallback("qf:q1", 10, OWNER)
+        val reply = cmds.handle("la main", 11)
+        assertTrue(reply?.text?.contains("still armed") == true) // the honest retry copy (CHANNEL_DOWN is English)
+        assertNotNull(board.byShortId("q1")) // still armed
+
+        ops.answer = RespondAnswer.Resolved
+        assertNull(cmds.handle("la main otra vez", 12)) // the retry lands
+        assertEquals(2, ops.responds.size)
+    }
+
+    // ---- the MULTI-question round-trip: advance in place, ONE frame at the end ----
+
+    @Test
+    fun multiQuestionTapFlowEditsInPlaceAndFliesOneFrameWithBothAnswers() = runBlocking {
+        val ops = FakeOps()
+        val seams = Seams()
+        val board = seams.board()
+        val cmds = commands(ops, board)
+        feed(board, multiElicitationEvent)
+        assertEquals(1, seams.sent.size) // ONE message for the whole questionnaire
+
+        assertNull(cmds.onCallback("qa:q1:0", 20, OWNER)) // q1: main — the edit IS the feedback
+        assertEquals(0, ops.responds.size) // no frame yet — the questionnaire is half done
+        assertEquals(1, seams.edits.size)
+        assertTrue("question 2 of 2" in seams.edits[0].second)
+        assertTrue("¿qué runtime?" in seams.edits[0].second)
+        assertEquals("¿qué runtime?", board.byShortId("q1")?.title)
+
+        assertNull(cmds.onCallback("qa:q1:0", 21, OWNER)) // q2: node — the LAST answer
+        assertEquals(1, ops.responds.size) // exactly ONE frame, at the end
+        val frame = ops.responds[0]
+        assertEquals("elicitation", frame.kind)
+        assertEquals("accept", frame.action)
+        assertEquals("tg-21-qa", frame.messageId)
+        // the fork's exact shape (buildBotElicitationContent): both answers, no singular `answer`
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"answers":{"¿qué base?":"main","¿qué runtime?":"node"},"answer_0":"main","answer_1":"node"}""",
+            ).jsonObject,
+            frame.content,
+        )
+        assertNull(frame.content?.get("answer"))
+        assertEquals("✅ Answered all 2 questions", seams.edits[1].second) // the honest seal
+        assertNull(board.byShortId("q1"))
+
+        assertEquals(
+            "⏳ That question is no longer pending.",
+            cmds.onCallback("qa:q1:0", 22, OWNER)?.text, // the double tap: honest failure, no second frame
+        )
+        assertEquals(1, ops.responds.size)
+    }
+
+    @Test
+    fun multiQuestionFreeTextArmCollectsTheOptionlessSecondOnly() = runBlocking {
+        val ops = FakeOps()
+        val seams = Seams()
+        val board = seams.board()
+        val cmds = commands(ops, board)
+        feed(board, optionlessSecondEvent)
+
+        assertNull(cmds.onCallback("qa:q1:0", 30, OWNER)) // q1 by tap → the message advances to q2
         assertEquals(0, ops.responds.size)
-        assertEquals("⏳ That question is no longer pending.", cmds.onCallback("qa:q1:0", 5, OWNER)?.text)
+
+        val arm = cmds.onCallback("qf:q1", 31, OWNER) // the ✍️ arm — NOW it names question 2
+        assertTrue(arm?.text?.contains("Notas") == true)
+
+        assertNull(cmds.handle("una nota larga", 32)) // q2 by text → the ONE frame flies
+        assertEquals(1, ops.responds.size)
+        val frame = ops.responds[0]
+        assertEquals("tg-32-qf", frame.messageId)
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"answers":{"¿qué base?":"main","¿notas?":"una nota larga"},"answer_0":"main","answer_1":"una nota larga"}""",
+            ).jsonObject,
+            frame.content,
+        )
+        assertNull(board.byShortId("q1")) // sealed
+
+        cmds.handle("otra cosa", 33) // the arm was consumed with q2: the line rides the normal route
+        assertEquals(1, ops.responds.size)
+    }
+
+    @Test
+    fun resolveByRequestIdMidFlowSealsAndNoOrphanRespondFlies() = runBlocking {
+        val ops = FakeOps()
+        val seams = Seams()
+        val board = seams.board()
+        val cmds = commands(ops, board)
+        feed(board, multiElicitationEvent)
+
+        cmds.onCallback("qa:q1:1", 40, OWNER) // q1: dev — partial state only
+        assertEquals(0, ops.responds.size)
+        board.resolveByRequestId("rm", "✅ Respondido desde la app.")
+        assertNull(board.byShortId("q1"))
+
+        assertEquals(
+            "⏳ That question is no longer pending.",
+            cmds.onCallback("qa:q1:0", 41, OWNER)?.text, // the stale tap: honest miss
+        )
+        assertEquals(0, ops.responds.size) // NO orphan respond
+        assertEquals(2, seams.edits.size) // the advance edit + the seal — nothing more
+    }
+
+    // ---- MULTI-SELECT: the tap toggles, the 📨 submit advances, the frame carries arrays ----
+
+    @Test
+    fun multiSelectTapTogglesInPlaceAndTheSubmitFliesTheOnlyFrame() = runBlocking {
+        val ops = FakeOps()
+        val seams = Seams()
+        val board = seams.board()
+        val cmds = commands(ops, board)
+        feed(board, multiSelectEvent)
+
+        assertNull(cmds.onCallback("qa:q1:0", 50, OWNER)) // main → toggled ON, no advance
+        assertEquals(listOf("main"), board.byShortId("q1")?.answers?.get(0))
+        assertEquals(0, ops.responds.size) // the submit owns the advance — no frame yet
+        assertEquals(1, seams.edits.size) // the same card redrawn with the mark
+        assertTrue("question 2 of 2" !in seams.edits[0].second) // still question 1
+
+        cmds.onCallback("qa:q1:2", 51, OWNER) // qa → toggled ON
+        cmds.onCallback("qa:q1:0", 52, OWNER) // main → toggled OFF
+        assertEquals(listOf("qa"), board.byShortId("q1")?.answers?.get(0))
+
+        assertNull(cmds.onCallback("qs:q1", 53, OWNER)) // the 📨 submit → question 2 on screen
+        assertEquals(0, ops.responds.size)
+        assertTrue("question 2 of 2" in seams.edits.last().second)
+
+        assertNull(cmds.onCallback("qa:q1:0", 54, OWNER)) // q2: node — the LAST answer
+        assertEquals(1, ops.responds.size) // exactly ONE frame for the whole form
+        val frame = ops.responds[0]
+        assertEquals("tg-54-qa", frame.messageId)
+        assertEquals(
+            Json.parseToJsonElement(
+                """{"answers":{"¿qué bases?":"qa","¿qué runtime?":"node"},"answer_0":["qa"],"answer_1":"node"}""",
+            ).jsonObject,
+            frame.content,
+        )
+        assertEquals("✅ Answered all 2 questions", seams.edits.last().second)
+        assertNull(board.byShortId("q1"))
+        assertEquals(
+            "⏳ That question is no longer pending.",
+            cmds.onCallback("qs:q1", 55, OWNER)?.text, // a late submit: honest miss, no second frame
+        )
+        assertEquals(1, ops.responds.size)
+    }
+
+    @Test
+    fun multiSelectSubmitWithNothingPickedSkipsHonestlyAndSaysSo() = runBlocking {
+        val ops = FakeOps()
+        val seams = Seams()
+        val board = seams.board()
+        val cmds = commands(ops, board)
+        feed(
+            board,
+            """{"type":"elicitation_request","taskId":"task-q","requestId":"rme","questions":[
+                 {"question":"¿bases?","multiSelect":true,"options":[{"value":"main","label":"main"}]}]}""",
+        )
+        assertNull(cmds.onCallback("qs:q1", 60, OWNER))
+        assertEquals(1, ops.responds.size)
+        assertEquals(
+            Json.parseToJsonElement("""{"answers":{"¿bases?":""},"answer_0":[],"answer":[]}""").jsonObject,
+            ops.responds[0].content,
+        )
+        assertEquals("✅ Answered (no options marked)", seams.edits.single().second)
+        assertNull(board.byShortId("q1"))
+    }
+
+    @Test
+    fun multiSelectFreeTextReplacesThePicksWithTheSplitValues() = runBlocking {
+        val ops = FakeOps()
+        val board = Seams().board()
+        val cmds = commands(ops, board)
+        feed(
+            board,
+            """{"type":"elicitation_request","taskId":"task-q","requestId":"rmf","questions":[
+                 {"question":"¿bases?","multiSelect":true,"options":[{"value":"main","label":"main"}]}]}""",
+        )
+        cmds.onCallback("qa:q1:0", 61, OWNER) // main toggled ON
+        cmds.onCallback("qf:q1", 62, OWNER) // the ✍️ arm
+        assertNull(cmds.handle("dev, qa", 63)) // the line REPLACES the picks, split
+        assertEquals(1, ops.responds.size)
+        assertEquals(
+            Json.parseToJsonElement("""{"answers":{"¿bases?":"dev, qa"},"answer_0":["dev","qa"],"answer":["dev","qa"]}""")
+                .jsonObject,
+            ops.responds[0].content,
+        )
+        assertNull(board.byShortId("q1"))
     }
 }

@@ -108,8 +108,8 @@ class InterventionsWatchTest {
     }
 
     private fun pendingSnapshot(taskId: String, requestId: String) =
-        """{"runtime":{"pendingPermissions":[{"type":"permission_request","taskId":"$taskId",
-            "requestId":"$requestId","description":"¿sigo?"}]}}"""
+        """{"runtime":{"pendingElicitations":[{"type":"elicitation_request","taskId":"$taskId",
+            "requestId":"$requestId","questions":[{"question":"¿sigo?","options":[{"value":"si","label":"sí"}]}]}]}}"""
 
     private lateinit var base: File
     private lateinit var board: QuestionBoard
