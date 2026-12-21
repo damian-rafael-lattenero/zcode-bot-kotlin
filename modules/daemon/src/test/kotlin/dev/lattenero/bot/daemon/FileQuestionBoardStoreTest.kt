@@ -1,8 +1,6 @@
 package dev.lattenero.bot.daemon
 
 import dev.lattenero.bot.channel.PendingQuestion
-import dev.lattenero.bot.channel.QuestionAnswers
-import dev.lattenero.bot.channel.QuestionItem
 import dev.lattenero.bot.channel.QuestionOption
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -44,19 +42,14 @@ class FileQuestionBoardStoreTest {
             "q2" to PendingQuestion(
                 taskId = "t2",
                 requestId = "r2",
-                kind = "elicitation",
-                header = "❓ Pregunta",
-                title = "¿qué base?",
-                options = listOf(QuestionOption("main", "main")),
-                plan = "1. el plan",
-                questionCount = 2,
-                questions = listOf(
-                    QuestionItem("Elegí", "¿qué base?", listOf(QuestionOption("main", "main")), multiSelect = true),
-                    QuestionItem("Notas", "¿notas?", emptyList()),
+                kind = "plan",
+                header = "📋 Plan to approve",
+                title = "¿Apruebo?",
+                options = listOf(
+                    QuestionOption("approve", "✅ Approve the plan"),
+                    QuestionOption("decline", "❌ Reject"),
                 ),
-                questionIndex = 1,
-                multiSelect = false,
-                answers = QuestionAnswers(mapOf(0 to listOf("main"))),
+                plan = "1. el plan",
                 taskTitle = "kap — the detekt laws",
                 originLabel = "general-purpose · audit the migrations",
             ),
@@ -73,9 +66,9 @@ class FileQuestionBoardStoreTest {
     }
 
     @Test
-    fun aPreMultiSelectFileStillLoadsItsScalarAnswers() {
-        // The 4/11–24/11 shape stored ONE scalar per question; a daemon update
-        // must keep those cards armed after the restart (the additive law).
+    fun aLegacyElicitationEntryStillLoadsAndItsQuestionnaireKeysAreIgnored() {
+        // The pre-20/12 shape stored the AskUserQuestion questionnaire fields;
+        // the store must still read its spine (the board drops the entry by kind).
         val file = File(dir, "legacy.json")
         file.writeText(
             """[{"shortId":"q1","taskId":"t1","requestId":"r1","kind":"elicitation","header":"H",""" +
@@ -83,8 +76,9 @@ class FileQuestionBoardStoreTest {
                 """"questionIndex":0,"answers":{"0":"main"}}]""",
         )
         val loaded = FileQuestionBoardStore(file).load()["q1"]
-        assertEquals(listOf("main"), loaded?.answers?.get(0))
-        assertEquals(false, loaded?.multiSelect)
+        assertEquals("elicitation", loaded?.kind)
+        assertEquals("¿qué base?", loaded?.title)
+        assertEquals(0, loaded?.options?.size)
     }
 
     @Test

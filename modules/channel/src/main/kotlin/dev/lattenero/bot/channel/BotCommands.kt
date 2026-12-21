@@ -344,9 +344,6 @@ class BotCommands(
     private var selectedSid: String? = null
     private var selectedTitle: String? = null
 
-    /** The question's free-text arm: the shortId whose question eats the NEXT line (the qf: tap). */
-    private var pendingAnswerFor: String? = null
-
     /** One incoming line. Null = not a command (the router sends it as inbound). */
     @Suppress("CyclomaticComplexMethod") // one branch per command — the dispatcher's own shape
     suspend fun handle(text: String, updateId: Long): BotReply? {
@@ -475,14 +472,9 @@ class BotCommands(
         data.startsWith("fb:") -> feedbackTap(data)
 
         // THE QUESTION's taps (the answer round-trip): qa:<sid>:<i> answers
-        // the option; qf:<sid> arms the next line as the free-text answer.
+        // the option (permission and plan approvals; the AskUserQuestion
+        // cards were deleted 20/12).
         data.startsWith("qa:") -> questionTap(data.removePrefix("qa:"), updateId)
-
-        data.startsWith("qf:") -> answerArm(data.removePrefix("qf:"))
-
-        // the 📨 tap: a MULTI-SELECT question's submit — the toggled set
-        // advances the form (or flies the ONE respond frame on the last one).
-        data.startsWith("qs:") -> questionSubmit(data.removePrefix("qs:"), updateId)
 
         data.startsWith("qgo:") -> queueSteer(data.removePrefix("qgo:"), updateId)
 
@@ -1539,15 +1531,7 @@ class BotCommands(
      * taskRunning, taskMissing) and CONFIRMED via botStatus — the server
      * does not serialize inbounds.
      */
-    private suspend fun route(text: String, updateId: Long): BotReply? {
-        pendingAnswerFor?.let { shortId ->
-            pendingAnswerFor = null
-            val (consumed, reply) = answerWithFreeText(shortId, text, updateId)
-            if (consumed) return reply
-            // the question died while armed: the text rides the normal route
-        }
-        return routeCore(text, updateId)
-    }
+    private suspend fun route(text: String, updateId: Long): BotReply? = routeCore(text, updateId)
 
     /**
      * The fire flow's decision core — the body a TYPED line and /retry
@@ -2489,16 +2473,11 @@ class BotCommands(
      * truth — Resolved seals with the option's label, Failed seals with the
      * host's verbatim error (a stale question never lies ok), Unavailable
      * keeps the question armed (the owner retries). Null = the edit IS the
-     * feedback (a second message would only bury it). A MULTI-question form
-     * ([QuestionFlow.Advanced]) never flies here: the answer is recorded,
-     * the SAME message is edited with the next question, and the ONE frame
-     * waits for the last answer ([QuestionFlow.Completed]).
+     * feedback (a second message would only bury it). Only permission and
+     * plan approvals arrive here — the AskUserQuestion cards were deleted
+     * 20/12 (the owner's order).
      */
-    @Suppress(
-        "ReturnCount",
-        "CyclomaticComplexMethod",
-        "LongMethod", // style debt of the multi-question unit in flight — its own commit refactors
-    ) // one guard per outcome — the tap's honest shapes
+    @Suppress("ReturnCount", "CyclomaticComplexMethod") // one guard per outcome — the tap's honest shapes
     private suspend fun questionTap(arg: String, updateId: Long): BotReply? {
         val active = board ?: return null
         val shortId = arg.substringBeforeLast(':')
@@ -2506,33 +2485,6 @@ class BotCommands(
         val q = active.byShortId(shortId) ?: return BotReply("⏳ That question is no longer pending.")
         val option = q.options.getOrNull(index) ?: return null
         logger.info { "question tap: ${q.kind} «${option.label}» → ${q.requestId.take(REQUEST_ID_LOG)}…" }
-        if (q.kind == "elicitation") {
-            if (q.multiSelect) {
-                // a MULTI-SELECT option tap TOGGLES (the redraw is the feedback);
-                // the 📨 submit is the one that advances.
-                val toggled = active.toggle(shortId, option.optionId)
-                return if (toggled == null) BotReply("⏳ That question is no longer pending.") else null
-            }
-            return when (val step = active.answer(shortId, option.optionId)) {
-                is QuestionFlow.Advanced -> null // the edit IS the feedback — the next question is on screen
-
-                is QuestionFlow.Completed -> {
-                    val resolvedSeal = if (step.question.questionCount > 1) {
-                        "✅ Answered all ${step.question.questionCount} questions"
-                    } else {
-                        "✅ Answered: <b>${PyText.esc(option.label)}</b>"
-                    }
-                    flyRespond(
-                        frame = elicitationFrame(step.question, "tg-$updateId-qa"),
-                        shortId = shortId,
-                        active = active,
-                        resolvedSeal = resolvedSeal,
-                    )
-                }
-
-                null -> BotReply("⏳ That question is no longer pending.")
-            }
-        }
         val frame = when (q.kind) {
             "permission" -> ClientFrame.Respond(
                 id = "",
@@ -2594,125 +2546,6 @@ class BotCommands(
                 PyText.esc(PyText.take(detail, ORDER_LOG_PREVIEW))
             active.resolve(shortId, seal)
             null
-        }
-    }
-
-    /**
-     * The elicitation's respond frame — the COMPLETE questionnaire's content
-     * in the fork's exact shape (buildBotElicitationContent's: `answers`
-     * keyed by each question's text, `answer_N` per index, the singular
-     * `answer` only for a one-question form).
-     */
-    private fun elicitationFrame(q: PendingQuestion, messageId: String) = ClientFrame.Respond(
-        id = "",
-        taskId = q.taskId,
-        requestId = q.requestId,
-        kind = "elicitation",
-        action = "accept",
-        content = elicitationContentAll(q.answerEntries(), q.questionCount),
-        messageId = messageId,
-    )
-
-    /**
-     * The 📨 submit of a MULTI-SELECT question: the toggled set rides and the
-     * form advances in place (or, on the LAST question, the ONE respond
-     * frame flies). The board's own state machine decides; a stale card gets
-     * the honest miss — never a silent tap.
-     */
-    @Suppress("ReturnCount") // one guard per outcome — the submit's honest shapes
-    private suspend fun questionSubmit(shortId: String, updateId: Long): BotReply? {
-        val active = board ?: return null
-        val q = active.byShortId(shortId) ?: return BotReply("⏳ That question is no longer pending.")
-        logger.info {
-            "question submit: ${q.kind} «${q.answers[q.questionIndex].joinToString(", ")}» → " +
-                "${q.requestId.take(REQUEST_ID_LOG)}…"
-        }
-        return when (val step = active.submit(shortId)) {
-            is QuestionFlow.Advanced -> null // the edit IS the feedback — the next question is on screen
-
-            is QuestionFlow.Completed -> {
-                val picked = step.question.answers[step.question.questionIndex].joinToString(", ")
-                val resolvedSeal = when {
-                    step.question.questionCount > 1 -> "✅ Answered all ${step.question.questionCount} questions"
-                    picked.isBlank() -> "✅ Answered (no options marked)"
-                    else -> "✅ Answered: <b>${PyText.esc(picked)}</b>"
-                }
-                flyRespond(
-                    frame = elicitationFrame(step.question, "tg-$updateId-qs"),
-                    shortId = shortId,
-                    active = active,
-                    resolvedSeal = resolvedSeal,
-                )
-            }
-
-            null -> BotReply("⏳ That question is no longer pending.")
-        }
-    }
-
-    /** The ✍️ arm: the NEXT free text IS the elicitation's answer (one shot, ArmedOrder's mechanics). */
-    private suspend fun answerArm(shortId: String): BotReply {
-        val q = board?.byShortId(shortId) ?: return BotReply("⏳ That question is no longer pending.")
-        pendingAnswerFor = shortId
-        return BotReply("✍️ Type the answer — your next line flies as the answer to «${PyText.esc(q.header)}».")
-    }
-
-    /**
-     * The armed answer's flight: the elicitation content carries the owner's
-     * words verbatim (buildBotElicitationContent's shape — the answers keyed
-     * by the QUESTION text, the bots' own precedent for accepting a
-     * questionnaire). On a MULTI-question form the text answers the question
-     * ON SCREEN ([QuestionFlow.Advanced] — the message advances, the arm is
-     * consumed; a further text question needs a fresh ✍️ tap) and the ONE
-     * frame flies only with the LAST answer ([QuestionFlow.Completed]). The
-     * pair's FIRST leg is the consumption law: true = the line WAS the
-     * answer (whatever the outcome — the caller stops routing it), false =
-     * the question died while armed (the line rides the normal route).
-     * Unavailable RE-ARMS — the words are still the answer once the channel
-     * returns.
-     */
-    @Suppress("ReturnCount") // one guard per outcome — the armed answer's shapes
-    private suspend fun answerWithFreeText(shortId: String, text: String, updateId: Long): Pair<Boolean, BotReply?> {
-        val active = board ?: return false to null
-        val q = active.byShortId(shortId) ?: return false to null
-        if (q.kind != "elicitation") return false to null // plans and permissions answer by button only
-        // a MULTI-SELECT question takes the line as its several values (the
-        // fork's own split); the picks already toggled are REPLACED by it.
-        val values = if (q.multiSelect) splitMultiValues(text) else listOf(text)
-        return when (val step = active.answerAll(shortId, values)) {
-            is QuestionFlow.Advanced -> true to null // the edit IS the feedback — the next question is on screen
-
-            is QuestionFlow.Completed -> {
-                logger.info {
-                    "question answer (free text) → ${q.requestId.take(REQUEST_ID_LOG)}…: " +
-                        text.take(ORDER_LOG_PREVIEW)
-                }
-                when (
-                    val answer =
-                        ops.respondQuestion(elicitationFrame(step.question, "tg-$updateId-qf"))
-                ) {
-                    RespondAnswer.Resolved -> {
-                        active.resolve(shortId, "✅ Your answer went in.")
-                        true to null
-                    }
-
-                    RespondAnswer.Unavailable -> {
-                        pendingAnswerFor = shortId
-                        true to BotReply(
-                            RouteTexts.CHANNEL_DOWN + "\nThe answer is still armed — retry with your next line.",
-                        )
-                    }
-
-                    is RespondAnswer.Failed -> {
-                        val detail = answer.message?.takeIf { it.isNotBlank() } ?: answer.code
-                        val seal = "⚠️ The answer did not go in (${PyText.esc(answer.code)}): " +
-                            PyText.esc(PyText.take(detail, ORDER_LOG_PREVIEW))
-                        active.resolve(shortId, seal)
-                        true to null
-                    }
-                }
-            }
-
-            null -> false to null // the question died while armed: the line rides the normal route
         }
     }
 
