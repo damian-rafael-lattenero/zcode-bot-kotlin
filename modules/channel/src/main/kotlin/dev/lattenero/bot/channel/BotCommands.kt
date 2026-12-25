@@ -1884,7 +1884,8 @@ class BotCommands(
      */
     @Suppress("ReturnCount") // one guard per honest state: usage, armed order, the fresh-draft ladder
     private suspend fun runCmd(rest: String, updateId: Long): BotReply {
-        val prompt = rest.trim()
+        // the // escape holds in argument positions too — /run //skill fires /skill
+        val prompt = passthroughSlash(rest.trim()) ?: rest.trim()
         if (prompt.isEmpty()) return BotReply(RUN_USAGE)
         armedOrder?.let { order ->
             logger.info { "run: REFUSED — an armed order to ${order.sessionId} is live; the shot stays the owner's" }

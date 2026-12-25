@@ -193,6 +193,18 @@ class BotCommandsTest {
         assertNull(BotCommands.passthroughSlash("hello there"))
     }
 
+    /** /run's prompt honors the // escape — a skill name fires with a single slash into the fresh draft. */
+    @Test
+    fun runNormalizesTheDoubleSlashEscape(): Unit = runBlocking {
+        val o = ops(draftStatus)
+        val (bc, _) = commands(o)
+        val reply = assertNotNull(bc.handle("/run //trello-create-list", 1L), "/run answers with the fired line")
+        assertEquals(listOf("/trello-create-list" to "tg-1"), o.inbound)
+        assertTrue("//" !in o.inbound.single().first)
+        assertTrue(reply.text.isNotEmpty()) // the fired line names the new conversation
+        Unit
+    }
+
     @Test
     fun tasksRendersPythonsProjectsFormat() = runBlocking {
         val o = ops().apply { answers["activeTaskIds"] = """["task-02"]""" }
