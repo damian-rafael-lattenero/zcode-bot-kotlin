@@ -179,6 +179,21 @@ class BotCommandsTest {
     }
 
     @Test
+    fun passthroughSlashSendsDoubleSlashVerbatimToZcode() {
+        val escaped = "//trello-create-list"
+        val escapedWithArgs = "//trello-create-list board.md --due today"
+        assertEquals("/trello-create-list", BotCommands.passthroughSlash(escaped))
+        assertEquals(
+            "/trello-create-list board.md --due today",
+            BotCommands.passthroughSlash(escapedWithArgs),
+        )
+        assertEquals("//x", BotCommands.passthroughSlash("///x")) // one strip, degenerate
+        assertNull(BotCommands.passthroughSlash("/help")) // the bot's own door stays single-slash
+        assertNull(BotCommands.passthroughSlash("//")) // a bare escape forwards nothing
+        assertNull(BotCommands.passthroughSlash("hello there"))
+    }
+
+    @Test
     fun tasksRendersPythonsProjectsFormat() = runBlocking {
         val o = ops().apply { answers["activeTaskIds"] = """["task-02"]""" }
         val (bc, _) = commands(o)

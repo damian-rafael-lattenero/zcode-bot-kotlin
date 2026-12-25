@@ -348,8 +348,11 @@ class BotCommands(
     private var pendingAnswerFor: String? = null
 
     /** One incoming line. Null = not a command (the router sends it as inbound). */
-    @Suppress("CyclomaticComplexMethod") // one branch per command — the dispatcher's own shape
+    // one branch per command, one return per door — the dispatcher's own shape
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
     suspend fun handle(text: String, updateId: Long): BotReply? {
+        // the // escape rides the free-text path — see passthroughSlash
+        passthroughSlash(text)?.let { return route(it, updateId) }
         val (base, rest) = parseCommand(text) ?: return route(text, updateId)
         // M1: count the command the owner actually used — the canonical
         // palette name (aliases fold), never free text or an unknown verb.
@@ -4507,6 +4510,22 @@ class BotCommands(
 
         /** The discard's one-line preview of what was thrown away. */
         private const val DISCARD_PREVIEW = 40
+
+        /** The command prefix — `/` is the bot's door (see [parseCommand]). */
+        private const val COMMAND_SLASH = "/"
+
+        /** The ZCode passthrough escape: `//` forwards the line to the session. */
+        private const val ZCODE_ESCAPE = "//"
+
+        /**
+         * DOUBLE-SLASH LAW (owner, 25/12): `//text` bypasses this table entirely
+         * and is forwarded verbatim to the ZCode session as `/text` — Telegram's
+         * autocomplete makes a bare `/` painful on the phone, so `//` is ZCode's
+         * door while `/` stays the bot's. One slash stripped, args intact; null
+         * when the line is not a `//` escape (a bare `//` included).
+         */
+        fun passthroughSlash(text: String): String? =
+            if (text.startsWith(ZCODE_ESCAPE) && text.length > 2) text.removePrefix(COMMAND_SLASH) else null
 
         /** (base, rest) of a /command line, with @botname stripped — null when not a command. */
         @Suppress("ReturnCount") // one guard per non-command shape
