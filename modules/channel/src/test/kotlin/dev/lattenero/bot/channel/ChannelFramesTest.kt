@@ -1,6 +1,7 @@
 package dev.lattenero.bot.channel
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -42,6 +43,26 @@ class ChannelFramesTest {
         assertEquals("arreglá el login", obj["text"].toString().trim('"'))
         assertEquals("tg-1001", obj["messageId"].toString().trim('"'))
         assertEquals(1761700000123, obj["receivedAt"].toString().toLong())
+    }
+
+    @Test
+    fun inboundCommandTextOverridesTheBotsTable() {
+        // the // law: a leading "/" is the owner's prompt — the fire stamps the
+        // escape so the fork's botsService table never claims it (/status stays text)
+        val line = encodeClient(
+            ClientFrame.Inbound(
+                id = "r2", text = "/status", messageId = "tg-1002", receivedAt = 1L,
+                commandText = ChannelSpec.NO_COMMAND,
+            ),
+        )
+        val obj = Json.parseToJsonElement(line).jsonObject
+        assertEquals("/status", obj["text"].toString().trim('"'))
+        assertEquals("", obj["commandText"].toString().trim('"'))
+        // unset stays absent — the awaited path (/new, /task binds) IS a botsService command
+        val plain = Json.parseToJsonElement(
+            encodeClient(ClientFrame.Inbound("r3", "/new", "tg-1", 2L)),
+        ).jsonObject
+        assertNull(plain["commandText"])
     }
 
     @Test

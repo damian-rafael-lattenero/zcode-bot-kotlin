@@ -47,6 +47,21 @@ object ChannelSpec {
      * when this cap was announced.
      */
     const val CAP_STEER_INTERRUPT = "steer:interrupt"
+
+    /**
+     * The commandText of «no /command to detect»: the fire path is always the
+     * owner's prompt — the daemon's own table already routed single-slash
+     * lines — so a leading "/" (the // law) must reach the session as prompt
+     * text, never die on the fork's botsService table (/status, /new, ...).
+     * Wire contract: docs/fork/DAEMON-CHANNEL.md §3.2 (commandText overrides
+     * command detection). The awaited path (/new, /task binds) leaves
+     * commandText unset — those ARE botsService commands.
+     */
+    const val NO_COMMAND = ""
+
+    /** Wire keys of the inbound frame's optional fields emitted by name (never loose at a call site). */
+    const val KEY_BIND_TASK_ID = "bindTaskId"
+    const val KEY_COMMAND_TEXT = "commandText"
 }
 
 /** One query of the channel (the service ops table, §3.4) — data in, JSON out. */
@@ -248,6 +263,11 @@ sealed interface ClientFrame {
          * IGNORE the field and the text would land in the wrong conversation.
          */
         val bindTaskId: String? = null,
+        /**
+         * The protocol's command-detection override (see [ChannelSpec.NO_COMMAND]):
+         * present → the fork parses THIS (not [text]) for /command detection.
+         */
+        val commandText: String? = null,
     ) : ClientFrame
 
     data class Subscribe(val id: String, val taskId: String, val workspacePath: String) : ClientFrame
@@ -315,7 +335,8 @@ fun encodeClient(frame: ClientFrame): String = when (frame) {
         if (frame.receivedAt != null) put("receivedAt", frame.receivedAt)
         if (frame.taskId != null) put("taskId", frame.taskId)
         if (frame.attachments.isNotEmpty()) put("attachments", encodeAttachments(frame.attachments))
-        if (frame.bindTaskId != null) put("bindTaskId", frame.bindTaskId)
+        if (frame.bindTaskId != null) put(ChannelSpec.KEY_BIND_TASK_ID, frame.bindTaskId)
+        if (frame.commandText != null) put(ChannelSpec.KEY_COMMAND_TEXT, frame.commandText)
     }
 
     is ClientFrame.Subscribe -> buildJsonObject {

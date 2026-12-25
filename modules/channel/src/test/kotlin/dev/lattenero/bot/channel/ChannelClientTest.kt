@@ -157,6 +157,10 @@ class ChannelClientTest {
         job.join()
         assertEquals(InboundReceipt.FIRED, receipt)
         assertTrue(transport.written.any { it.contains("arreglá el login") && it.contains("tg-99") })
+        assertTrue(
+            transport.written.any { it.contains("\"commandText\":\"\"") },
+            "the fire stamps the no-command escape — a leading / stays the owner's prompt",
+        )
         assertEquals(listOf("draft created"), results.single().replies)
     }
 
@@ -188,6 +192,10 @@ class ChannelClientTest {
         val answered = answer as InboundAnswer.Answered
         assertTrue(answered.replies.single().contains("still running"))
         assertEquals(0, results.size) // awaited: the waiter owns the result
+        assertTrue(
+            transport.written.filter { it.contains("\"type\":\"inbound\"") }.none { it.contains("commandText") },
+            "the awaited path (/new, /task binds) stays a botsService command",
+        )
     }
 
     @Test

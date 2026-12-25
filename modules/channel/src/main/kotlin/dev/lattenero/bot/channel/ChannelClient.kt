@@ -506,7 +506,12 @@ class ChannelClient(
         val live = session ?: return InboundReceipt.UNAVAILABLE
         val id = "r${ids.incrementAndGet()}"
         return try {
-            live.fire(ClientFrame.Inbound(id, text, messageId, receivedAt, taskId, attachments))
+            live.fire(
+                ClientFrame.Inbound(
+                    id, text, messageId, receivedAt, taskId, attachments,
+                    commandText = ChannelSpec.NO_COMMAND,
+                ),
+            )
             InboundReceipt.FIRED
         } catch (e: CancellationException) {
             throw e
