@@ -828,6 +828,19 @@ class BotCommandsTest {
     }
 
     @Test
+    fun gitdiffIsOnTheSlashMenuAndInHelp() {
+        // the daemon intercepts /gitdiff before the dispatcher; MENU is the
+        // single source of Telegram's «/» palette and /help — the command
+        // must be visible there, or the phone never finds it
+        val row = assertNotNull(
+            BotCommands.MENU.singleOrNull { it.name == "gitdiff" },
+            "gitdiff must be on the slash menu",
+        )
+        assertTrue("/gitdiff — ${row.description}" in BotCommands.HELP, "gitdiff missing from /help")
+        assertEquals("gitdiff", CommandUsage.paletteNameOf("gitdiff", BotCommands.PALETTE_NAMES))
+    }
+
+    @Test
     fun subagentsReadsTheLiveLanes() = runBlocking {
         val o = ops()
         val hub = LiveHub()

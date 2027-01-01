@@ -4208,6 +4208,10 @@ class BotCommands(
         private const val FLEET_DEPLOY_WHATSAPP = "fleet_deploy_whatsapp"
         private const val FLEET_DEPLOY_WHATSAPP_DESC = "whatsdigest deploy (launchd) — build, install, relaunch"
 
+        /** /gitdiff's menu row — the daemon intercepts the command; the menu is its discoverability. */
+        private const val GITDIFF_NAME = "gitdiff"
+        private const val GITDIFF_DESC = "working-tree changes of the active project — tap a file for its diff"
+
         /**
          * The eight — the SINGLE source of both the «/» menu (BotMenu)
          * and /help's list, so they can never drift apart again (the
@@ -4215,6 +4219,7 @@ class BotCommands(
          * list» [translated]). Descriptions in Python's menu_desc tone.
          */
         val MENU: List<MenuCommand> = listOf(
+            MenuCommand(GITDIFF_NAME, GITDIFF_DESC),
             MenuCommand("tasks", "conversations by project — tap a row to watch it live"),
             MenuCommand("all_tasks", "all conversations, loose ones included"),
             MenuCommand("status", "what is running + the active conversation"),
