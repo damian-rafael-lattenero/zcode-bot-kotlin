@@ -288,6 +288,35 @@ class RunCommandTest {
         cleanup(dir)
     }
 
+    @Test
+    fun runRefusesBusyWhenTheNewRefusalSpeaksTheAppsChineseLocale(): Unit = runBlocking {
+        // the fork's app locale is zh-CN: /new's taskRunning refusal arrives
+        // in Chinese — the busy verdict must be recognized in either locale,
+        // never misread as «/new did not land»
+        val o = FakeOps(boundStatus).apply {
+            awaitAnswer = InboundAnswer.Answered(
+                duplicate = false,
+                replies = listOf("当前任务正在运行，稍后再试，或使用 **/停止** 停止当前任务。"),
+            )
+        }
+        val (bc, _, dir) = commands(o)
+        assertEquals(BotCommands.RUN_BUSY, bc.reply("/run preparate el desayuno", 1L))
+        assertTrue(o.inbound.isEmpty(), "the gated /new means NO prompt anywhere")
+        assertEquals(listOf("/new"), o.awaited)
+        cleanup(dir)
+    }
+
+    @Test
+    fun theForkRefusalMarkersMatchBothLocales() {
+        assertTrue(BotCommands.isTaskRunningRefusal("The current task is still running. Try again later."))
+        assertTrue(BotCommands.isTaskRunningRefusal("当前任务正在运行，稍后再试，或使用 **/停止** 停止当前任务。"))
+        assertTrue(BotCommands.isTaskMissingRefusal("Task not found."))
+        assertTrue(BotCommands.isTaskMissingRefusal("未找到任务。"))
+        assertTrue(BotCommands.isWorkspaceMissingRefusal("No available workspace found."))
+        assertTrue(BotCommands.isWorkspaceMissingRefusal("未找到可用 workspace。"))
+        assertTrue(!BotCommands.isTaskRunningRefusal("Workspace switched to app"), "a plain reply is no refusal")
+    }
+
     // ---- the armed order's law: /run never steals the ✍️ shot ----
 
     @Test

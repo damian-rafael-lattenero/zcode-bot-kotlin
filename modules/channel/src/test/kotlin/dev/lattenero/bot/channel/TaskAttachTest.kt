@@ -214,6 +214,19 @@ class TaskAttachTest {
     }
 
     @Test
+    fun theHostsChineseTaskRunningRefusalRidesTheTapToo(): Unit = runBlocking {
+        // the fork replies in the app's locale (zh-CN): the busy verdict is
+        // recognized in either language — the refusal rides, the watch survives
+        val ops = FakeOps(boundStatus).apply {
+            cannedBindReplies = listOf("当前任务正在运行，稍后再试，或使用 **/停止** 停止当前任务。")
+        }
+        val text = commands(ops).onCallback("t:task-77", 5L, OWNER)?.text.orEmpty()
+        assertEquals(listOf("task-77" to app), ops.subscribed)
+        assertTrue("👁" in text, text)
+        assertTrue("⏳" in text, "the host's Chinese refusal rides along: $text")
+    }
+
+    @Test
     fun tapOnAnUnknownSidWithoutContextIsHonest() = runBlocking {
         val ops = FakeOps(noContextStatus)
         val reply = commands(ops).onCallback("t:task-99", 5L, OWNER)!!

@@ -1702,7 +1702,7 @@ class BotCommands(
         when (val answer = ops.sendInboundAwait(text, "tg-$updateId", clock(), bindTaskId = plan.sid)) {
             is InboundAnswer.Answered -> {
                 val refusal = answer.replies.firstOrNull {
-                    TASK_RUNNING_MARKER in it || TASK_MISSING_MARKER in it
+                    isTaskRunningRefusal(it) || isTaskMissingRefusal(it)
                 }
                 if (refusal != null) {
                     logger.warn { "route: atomic bind to ${plan.sid} REFUSED ($refusal) — text not delivered" }
@@ -1936,8 +1936,8 @@ class BotCommands(
         logger.info { "run: bound to ${ctx.value.activeTaskId} — /new first, the prompt waits for the confirmed draft" }
         val sent = ops.sendInboundAwait("/new", "tg-$updateId-new", clock())
         if (sent is InboundAnswer.Unavailable) return FreshDraft.Refused(RouteTexts.CHANNEL_DOWN)
-        val replies = (sent as? InboundAnswer.Answered)?.replies.orEmpty()
-        replies.firstOrNull { TASK_RUNNING_MARKER in it }?.let {
+        val replies = if (sent is InboundAnswer.Answered) sent.replies else emptyList()
+        replies.firstOrNull { isTaskRunningRefusal(it) }?.let {
             logger.warn { "run: /new REFUSED (taskRunning) — the open conversation stays untouched" }
             return FreshDraft.Refused(RUN_BUSY)
         }
@@ -2146,10 +2146,10 @@ class BotCommands(
 
     /** The refusal markers, matched once — taskRunning (the live verdict) first. */
     private fun bindRefusal(replies: List<String>): BindOutcome.Refused? =
-        replies.firstOrNull { TASK_RUNNING_MARKER in it }?.let {
+        replies.firstOrNull { isTaskRunningRefusal(it) }?.let {
             BindOutcome.Refused(reply = it, fallback = "taskRunning — the old task still runs")
         }
-            ?: replies.firstOrNull { TASK_MISSING_MARKER in it }?.let {
+            ?: replies.firstOrNull { isTaskMissingRefusal(it) }?.let {
                 BindOutcome.Refused(reply = it, fallback = "taskMissing — not in the bot's workspace/project")
             }
 
@@ -2220,10 +2220,10 @@ class BotCommands(
     private fun workspaceVerdict(ws: String, replies: List<String>): BindOutcome {
         logger.info { "bind workspace: /project $ws replied ${replies.size} line(s)" }
         return when {
-            replies.any { TASK_RUNNING_MARKER in it } ->
+            replies.any { isTaskRunningRefusal(it) } ->
                 BindOutcome.Refused(reply = TASK_RUNNING_MARKER, fallback = "taskRunning blocks the workspace switch")
 
-            replies.any { WS_MISSING_MARKER in it } ->
+            replies.any { isWorkspaceMissingRefusal(it) } ->
                 BindOutcome.Refused(reply = WS_MISSING_MARKER, fallback = "workspaceMissing")
 
             else -> BindOutcome.Confirmed(how = "workspace switched")
@@ -2435,7 +2435,7 @@ class BotCommands(
             }
 
             is BindOutcome.Refused ->
-                if (TASK_MISSING_MARKER in bind.reply) {
+                if (isTaskMissingRefusal(bind.reply)) {
                     crossProjectLadder(sid, updateId, title, rowWs)
                 } else {
                     "⏳ ${PyText.esc(bind.reply)} — your text still goes to the active one; the 👁 is already set."
@@ -2471,7 +2471,7 @@ class BotCommands(
                 }
 
             is BindOutcome.Refused ->
-                if (TASK_RUNNING_MARKER in ws.reply) {
+                if (isTaskRunningRefusal(ws.reply)) {
                     "⏳ To activate «${PyText.esc(title)}» I have to move the fork to its project " +
                         "(«${PyText.esc(rowWs.substringAfterLast('/'))}»), but the current task still runs — " +
                         "/stop first or wait for it to end. Nothing changed; the 👁 is already set."
@@ -4135,10 +4135,29 @@ class BotCommands(
             "⚠️ I could not guarantee a new conversation (/new did not land) — NOTHING flew. " +
                 "The open conversation is intact; try again."
 
-        /** The botsService's own refusal replies, matched by their stable markers (en-US). */
+        /** The botsService's own refusal replies, matched by their stable markers. */
         const val TASK_RUNNING_MARKER = "still running"
         const val TASK_MISSING_MARKER = "Task not found"
         const val WS_MISSING_MARKER = "No available workspace found."
+
+        /**
+         * THE SAME THREE IN THE FORK'S OTHER LOCALE (zh-CN): the app's
+         * locale picks the reply text (msg(locale) — en-US or zh-CN), so a
+         * refusal is recognized in either one.
+         */
+        const val TASK_RUNNING_MARKER_ZH = "当前任务正在运行"
+        const val TASK_MISSING_MARKER_ZH = "未找到任务"
+        const val WS_MISSING_MARKER_ZH = "未找到可用 workspace。"
+
+        /** A fork refusal in either locale: taskRunning, taskMissing, workspaceMissing. */
+        internal fun isTaskRunningRefusal(reply: String): Boolean =
+            TASK_RUNNING_MARKER in reply || TASK_RUNNING_MARKER_ZH in reply
+
+        internal fun isTaskMissingRefusal(reply: String): Boolean =
+            TASK_MISSING_MARKER in reply || TASK_MISSING_MARKER_ZH in reply
+
+        internal fun isWorkspaceMissingRefusal(reply: String): Boolean =
+            WS_MISSING_MARKER in reply || WS_MISSING_MARKER_ZH in reply
 
         /** Python's status: «🎯 Active: none (/task n to pick one)» — buttons are the picker now. */
         /** The value behind [ACTIVE_NONE] — the plain line and the table cell share it. */
