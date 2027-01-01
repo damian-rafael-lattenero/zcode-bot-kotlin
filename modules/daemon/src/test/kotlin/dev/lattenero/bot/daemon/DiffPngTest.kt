@@ -1,6 +1,7 @@
 package dev.lattenero.bot.daemon
 
 import dev.lattenero.bot.channel.PngRender
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -8,6 +9,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+private val log = KotlinLogging.logger {}
 
 /**
  * The side-by-side drawer's smoke: a real diff becomes a real PNG, a
@@ -90,5 +93,20 @@ class DiffPngTest {
         val (width, height) = PngRender.dimensions(out.readBytes())!!
         assertTrue(width > 1_000, "the canvas is painted larger than its base grid: $width")
         assertTrue(width + height <= 9_000, "and inside Telegram's pixel ceiling: $width+$height")
+    }
+
+    @Test
+    fun `a shot title widens the canvas so it is never clipped`() {
+        val titled = File(dir, "titled.png")
+        val plain = File(dir, "plain.png")
+        val diff = "- 1 │ a\n+ 1 │ b"
+        val longTitle = (1..12).joinToString("/") { "segment$it" } + "/File.kt"
+        log.info { "diff title test: ${titled.absolutePath}" }
+        assertTrue(DiffPng.render(diff, titled, title = longTitle))
+        assertTrue(DiffPng.render(diff, plain))
+        val (titledW, titledH) = PngRender.dimensions(titled.readBytes()) ?: error("no PNG header")
+        val (plainW, plainH) = PngRender.dimensions(plain.readBytes()) ?: error("no PNG header")
+        assertTrue(titledW > plainW, "the title widens the canvas: $titledW > $plainW")
+        assertTrue(titledH > plainH, "and adds its own line: $titledH > $plainH")
     }
 }

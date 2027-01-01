@@ -147,7 +147,7 @@ class PngPress(
      */
     private fun imageOf(shot: PngRender.Shot, page: String, source: File, output: File, pageAt: Int): Drawn =
         when (shot.language) {
-            DIFF_LANGUAGE -> if (DiffPng.render(shot.text, output)) Drawn.IMAGE else Drawn.NONE
+            DIFF_LANGUAGE -> if (DiffPng.render(shot.text, output, shot.title)) Drawn.IMAGE else Drawn.NONE
             else -> siliconImage(shot, page, source, output, pageAt)
         }
 

@@ -1088,6 +1088,9 @@ internal fun wireChannel(
     // the phone never gets a photo nobody asked for (the account's risk is
     // the stream, not the request). No api (SHADOW/DRY-RUN) = the door off.
     val pngShots = PngShots()
+    // THE /gitdiff REGISTRY: the list's file buttons carry `gd:<id>:<view>`
+    // and this table remembers the workspace, base and change each id names.
+    val gitMenu = GitDiffMenu()
     val pngTaps = lanes.api?.let { api ->
         PngTaps(
             shots = pngShots,
@@ -1326,6 +1329,10 @@ internal fun wireChannel(
         mirror = mirrorRefresh,
         fileTaps = fileMenu,
         pngTaps = pngTaps,
+        // THE /gitdiff DOORS: the file rows' registry and the 📸 registry
+        // their taps render into (a file tap ends as a photo).
+        pngShots = pngShots,
+        gitMenu = gitMenu,
         // THE AUTH SENTINEL's marker (12/11): the owner's «already attended»
         // on a Mac password dialog — one file in the daemon's OWN state dir
         // (the queue's exact pattern), pid keyed, consumed by the sentinel
@@ -1702,6 +1709,10 @@ private fun buildPoller(
     fileTaps: FileTaps? = null,
     // THE 📸 TAP's edge (25/11) — png:<id> runs silicon + the upload
     pngTaps: PngTaps? = null,
+    // THE /gitdiff DOORS: the file rows' registry and the 📸 registry their
+    // taps render into (a file tap ends as a photo, like any edit diff)
+    pngShots: PngShots = PngShots(),
+    gitMenu: GitDiffMenu = GitDiffMenu(),
     // THE AUTH SENTINEL's marker (12/11): the auth: tap's verdict, written
     // to the state dir the sentinel polls — default no-op for unwired tests
     authDismiss: (String) -> Unit = {},
@@ -1714,6 +1725,17 @@ private fun buildPoller(
 ): PollerWiring? {
     if (!pollOn) return null
     val liveApi = api ?: TgApi({ TgConfig.load(remote) })
+    // THE /gitdiff TAPS: the file list's buttons render the file's diff
+    // fresh at tap time and send it through the same 📸 pipeline the edit
+    // diffs use (side-by-side drawer · unified card). Null shoot (no api) =
+    // the honest «image door off» answer.
+    val gitTaps = GitDiffTaps(
+        menu = gitMenu,
+        shots = pngShots,
+        diffOf = { entry -> GitDiffEdge.diffOf(entry.workspace, entry.base, entry.change) },
+        shoot = pngTaps?.let { taps -> { id: Int -> taps.shoot(id) } },
+        say = { text -> speak(text, false, null); Unit },
+    )
     // ☢️ the nuclear ladder — the daemon-side restart of EVERYTHING (the
     // owner's order overrides the old «never kill the app» rule; the
     // channel protocol stays clean — this speaks macOS directly)
@@ -1999,6 +2021,7 @@ private fun buildPoller(
                             deployFlow,
                             mirror,
                             update,
+                            gitMenu = gitMenu,
                         )
                         Ack.react(liveApi, cfg, update.messageId, Ack.HANDLED)
                     }
@@ -2036,6 +2059,13 @@ private fun buildPoller(
                                     update.fromId,
                                     update.messageId,
                                 )
+
+                            // THE /gitdiff TAPS (1/1): the file rows' two 📸
+                            // doors — intercepted before the callback fallback
+                            // (a stray gd: must never ride to the agent as the
+                            // owner's own words).
+                            update.data.startsWith(GitDiffMenu.PREFIX) ->
+                                gitTaps.tap(update.data, update.messageId)
 
                             else -> commands.onCallback(update.data, update.updateId, update.fromId)
                                 ?.let { reply ->
@@ -2247,8 +2277,18 @@ private suspend fun dispatchMessage(
     deployFlow: DeployFlow,
     mirror: MenuMirrorRefresher?,
     update: InboundUpdate.Message,
+    // THE /gitdiff REGISTRY: the command registers the listed files here and
+    // each row's `gd:<id>:<view>` tap reads its entry back at tap time.
+    gitMenu: GitDiffMenu = GitDiffMenu(),
 ) {
     when {
+        // /gitdiff (1/1): the working tree's changed files on the active
+        // conversation's workspace — a list whose every file carries the two
+        // 📸 doors; the `gd:` taps re-read the diff fresh and send the picture.
+        update.text == GitDiffMenu.COMMAND || update.text.startsWith(GitDiffMenu.COMMAND_PREFIX) ->
+            GitDiffCommands.now(client, gitMenu).let { reply ->
+                if (richSpeak(reply.text, false, reply.markup) == null) speak(reply.text, false, reply.markup)
+            }
         update.text == "/deploy" || update.text.startsWith("/deploy ") ->
             deployFlow.onText(update.text.removePrefix("/deploy"), update.fromId)
 

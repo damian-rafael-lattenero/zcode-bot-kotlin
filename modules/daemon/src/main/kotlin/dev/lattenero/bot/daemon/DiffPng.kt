@@ -243,13 +243,17 @@ object DiffPng {
         val colW: Int = charW * cols
         val gutterW: Int = charW * GUTTER_CHARS
         val titleH: Int = if (title == null) 0 else LINE_HEIGHT + 8
+        val titleW: Int = if (title == null) 0 else charW * PyText.cpLength(title)
         val showsOld: Boolean = sides != Sides.NEW
         val showsNew: Boolean = sides != Sides.OLD
         val oldGutterX: Int = PAD
         val oldX: Int = PAD + gutterW
         val newGutterX: Int = if (showsOld) oldX + colW + GAP else PAD
         val newX: Int = newGutterX + gutterW
-        val width: Int = PAD * 2 + column(showsOld) + (if (showsOld && showsNew) GAP else 0) + column(showsNew)
+        val width: Int = maxOf(
+            PAD * 2 + column(showsOld) + (if (showsOld && showsNew) GAP else 0) + column(showsNew),
+            PAD * 2 + titleW,
+        )
 
         private fun column(shown: Boolean): Int = if (shown) gutterW + colW else 0
 
