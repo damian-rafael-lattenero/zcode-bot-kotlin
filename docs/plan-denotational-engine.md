@@ -126,6 +126,36 @@ the Canon and names the five most violated); reading follows the book's prerequi
 Owner decisions needed, at most one per unit: U4 — approve the child-session rules of the hooks that
 speak too much; U10 — how a pure core is declared (from the survey) and the canon-adherence target.
 
+### Go track (owner decision 2027-01-02 — tracked now, runs beside U1–U25)
+
+Go joins as a tracked language with the same recipe as Nushell and Kotlin:
+
+- **KB:** `~/Projects/go-kb/notes` (`damian-rafael-lattenero/go-kb-notes`) —
+  `README.md` (usage directive: the `go-fundamentals` teaching contract),
+  `canon-map.md` (the Canon's 25 concepts in Go with honest gaps),
+  `type-system-go.md`, `antipatterns-go.md` (by category: 100 Go Mistakes,
+  Uber Go Style Guide, Code Review Comments, Effective Go, go vet/staticcheck,
+  Go Proverbs), `idioms-and-pitfalls.md`, `no-opaque-types-go.md`,
+  `concurrency-structured-go.md`, `releases-and-features.md` (Go 1.21 →
+  1.27.5, Go 1.28 draft watch), `verify/` (compiled examples).
+- **Corpus:** `go-fundamentals` (lessons + docs, Go tests pruned),
+  `go-production`, the pinned official docs, wiki pages, selected blog posts,
+  exemplars (`golang/example`, Go by Example, Uber guide) and stdlib excerpts
+  under `go-kb/official`; `Corpus.TEXT_EXTENSIONS` gains `go` and `scan`
+  prunes `*_test.go`.
+- **Gates:** `~/Scripts/scripts/hooks/go-law.nu` (PreToolUse Write|Edit, seven
+  laws: ignored errors, bare type assertions, panic/exit outside `func main`,
+  `init()`, sleep/busy loops, unjoined `go`, loose strings; in-line
+  `// go-law: exempt <rule>` pragma for teaching demonstrations) and the Go
+  leg in `oracle-compile.nu` (`go build ./...` then `go vet ./...`);
+  linters: `gofmt`, `go vet`, `staticcheck`, `golangci-lint`.
+- **Evals:** `go-recall` suite (25–40 cases including the three Go prompts
+  that reddened `usage-eval` on 2027-01-01/02); measure the baseline first,
+  then gate 0.8 (never lowered). Tracking numbers (`brain-baseline.nu`
+  LANGS, `eval-numbers.nu` TRACKED) join after the baseline is green.
+- **First receipt:** go-recall baseline row + the three Go questions
+  retrieving `go-fundamentals` chunks instead of unrelated repos.
+
 ## 8. The book v5
 
 English, inside the brain's index, read as markdown on the Mac (owner decisions 26/11). v4 stays as the
@@ -180,6 +210,7 @@ or removed.
 | First-try failure — Nushell | 4.8 % | ≤ 5 % sustained | weekly |
 | First-try failure — Kotlin | 16–26 % (re-baselined by the U9 oracle) | ≤ 5 % | end of week 6 |
 | First-try failure — Haskell | unmeasured | baseline U11; ≤ 5 % | two weeks later |
+| First-try failure — Go | unmeasured | go-recall baseline, then ≤ 5 % | after the go-recall baseline |
 | Law denials / 1,000 writes — Kotlin | 0 (no hook) | Nushell's order (30–37) | end of week 6 |
 | Canon adherence (20 edits/language/week) | unmeasured | baseline + target in U10, with the owner | U10 |
 | Cancels / 100 turns | 12.4 | falling | U22 |
